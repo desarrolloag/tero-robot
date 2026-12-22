@@ -3,6 +3,15 @@ package com.agelectronica.doctor4assistant.data.remote
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+object NimModels {
+    const val PRIMARY = "nvidia/nemotron-3-ultra-550b-a55b"
+    val ordered = listOf(
+        PRIMARY,
+        "nvidia/nemotron-3.5-lightning-30b-a3b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    )
+}
+
 @Serializable
 data class ChatMessageDto(
     val role: String,
@@ -11,7 +20,7 @@ data class ChatMessageDto(
 
 @Serializable
 data class ChatCompletionRequest(
-    val model: String,
+    val model: String = NimModels.PRIMARY,
     val messages: List<ChatMessageDto>,
     val temperature: Double = 0.25,
     @SerialName("max_tokens")

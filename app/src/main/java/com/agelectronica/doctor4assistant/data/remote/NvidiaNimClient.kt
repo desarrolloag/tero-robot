@@ -17,6 +17,7 @@ import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
 import java.util.concurrent.TimeUnit
+import java.util.logging.Logger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,7 +37,10 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
         explicitNulls = false
     }
 
+    private val log = Logger.getLogger("TERO.NIM")
     private val client = OkHttpClient.Builder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
@@ -60,6 +64,7 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
 
         fun start(index: Int) {
             val model = models[index]
+            log.info("Consulta al modelo $model")
             val payload = ChatCompletionRequest(
                 model = model,
                 messages = messages,
@@ -84,6 +89,10 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
                 .build()
 
             val listener = object : EventSourceListener() {
+                override fun onOpen(eventSource: EventSource, response: Response) {
+                    log.info("Modelo conectado: $model")
+                }
+
                 override fun onEvent(
                     eventSource: EventSource,
                     id: String?,
@@ -112,14 +121,15 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
 
                 override fun onFailure(eventSource: EventSource, t: Throwable?, response: Response?) {
                     val code = response?.code
-                    if ((code == 404 || code == 410) && index + 1 < models.size) {
+                    val eligible = code == 401 || code == 403 || code == 404 || code == 410
+                    if (eligible && index < models.lastIndex) {
+                        log.info("Modelo $model no disponible (HTTP $code); se usará el siguiente")
                         start(index + 1)
                         return
                     }
                     val msg = when {
-                        code == 401 -> "Error de autenticación con NVIDIA NIM (API Key inválida)."
+                        eligible -> "No se pudo acceder a los modelos de NVIDIA. Revisa la clave y los permisos del servicio."
                         code == 429 -> "Límite temporal de peticiones en NVIDIA NIM. Intenta de nuevo en unos segundos."
-                        code == 404 || code == 410 -> "Ningún modelo configurado está disponible en NVIDIA NIM ($code)."
                         code != null -> "Error HTTP $code al consultar NVIDIA NIM."
                         t != null -> "Sin conexión al servicio de IA."
                         else -> "Error desconocido de conexión con NVIDIA NIM."

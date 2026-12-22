@@ -8,6 +8,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
+internal fun resolveNvidiaKey(panel: String?, embedded: String): String =
+    panel?.trim()?.takeIf { it.isNotEmpty() } ?: embedded.trim()
+
 @Singleton
 class DeviceSecrets @Inject constructor(@ApplicationContext context: Context) {
     private val store = EncryptedSharedPreferences.create(
@@ -31,7 +34,9 @@ class DeviceSecrets @Inject constructor(@ApplicationContext context: Context) {
         return valid
     }
 
-    fun apiKey() = store.getString("nim", null) ?: BuildConfig.NVIDIA_KEY
+    val hasOverride get() = !store.getString("nim", null).isNullOrBlank()
+    val hasEmbeddedKey get() = BuildConfig.NVIDIA_KEY.isNotBlank()
+    fun apiKey() = resolveNvidiaKey(store.getString("nim", null), BuildConfig.NVIDIA_KEY)
     fun setApiKey(value: String): Boolean = value.matches(Regex("[A-Za-z0-9._-]{10,512}")) &&
         store.edit().putString("nim", value).commit()
 }

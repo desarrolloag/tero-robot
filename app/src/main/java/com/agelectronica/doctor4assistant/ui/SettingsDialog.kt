@@ -30,6 +30,8 @@ fun SettingsDialog(
 ) {
     var initial by remember { mutableStateOf(!secrets.configured) }
     var confirmation by remember { mutableStateOf("") }
+    var customKey by remember { mutableStateOf(secrets.hasOverride) }
+    var editingKey by remember { mutableStateOf(false) }
     var key by remember { mutableStateOf("") }
     var notice by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
@@ -100,11 +102,25 @@ fun SettingsDialog(
                         pinInput = ""
                         confirmation = ""
                     }) { Text("Cambiar PIN") }
-                    SecretField("Clave de NVIDIA", key) { key = it }
-                    Button(onClick = {
-                        notice = if (secrets.setApiKey(key.trim())) "Clave actualizada" else "Clave no válida"
-                        key = ""
-                    }) { Text("Guardar clave") }
+                    val configuredKey = customKey || secrets.hasEmbeddedKey
+                    Text(when {
+                        customKey -> "Clave del panel en uso"
+                        secrets.hasEmbeddedKey -> "Clave integrada en la app"
+                        else -> "Clave de NVIDIA sin configurar"
+                    })
+                    if (configuredKey && !editingKey) {
+                        TextButton(onClick = { editingKey = true }) { Text("Sustituir clave") }
+                    } else {
+                        SecretField("Nueva clave de NVIDIA", key) { key = it }
+                        Button(onClick = {
+                            if (secrets.setApiKey(key.trim())) {
+                                customKey = true
+                                editingKey = false
+                                notice = "Clave actualizada"
+                            } else notice = "Clave no válida"
+                            key = ""
+                        }) { Text("Guardar clave") }
+                    }
                     Text(notice)
                     HorizontalDivider()
                     Text("Modelo NVIDIA NIM activo", fontWeight = FontWeight.Bold)

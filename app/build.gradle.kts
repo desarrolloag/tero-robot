@@ -14,12 +14,12 @@ android {
         applicationId = "com.agelectronica.doctor4assistant"
         minSdk = 26
         targetSdk = 34
-        // Opcional para laboratorios; en tienda se aprovisiona desde el panel cifrado.
+        // Solo para distribución privada; el panel puede sustituir la clave.
         val key = System.getenv("TERO_EMBED_NVIDIA_KEY").orEmpty()
         require(key.matches(Regex("[A-Za-z0-9._-]*"))) { "Formato de clave no válido" }
         buildConfigField("String", "NVIDIA_KEY", "\"$key\"")
-        versionCode = 7
-        versionName = "1.3.0"
+        versionCode = 8
+        versionName = "1.3.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -84,6 +84,7 @@ android {
 }
 
 dependencies {
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.mockito:mockito-core:5.11.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
