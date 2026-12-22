@@ -44,7 +44,7 @@ class SessionContext {
             // Un pedido explícito posterior permite volver a buscar esa categoría.
             excludedTerms.removeAll(categoryWords(q))
         }
-        if (board.containsMatchIn(q) && categoryWords(q).intersect(boardExclusions).isEmpty())
+        if (board.containsMatchIn(q) && (match != null || categoryWords(q).intersect(boardExclusions).isEmpty()))
             excludedTerms += boardExclusions
         return SearchExclusions(excludedSkus.toSet(), excludedTerms.toSet())
     }
