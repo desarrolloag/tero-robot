@@ -2,6 +2,10 @@ package com.agelectronica.doctor4assistant
 
 import com.agelectronica.doctor4assistant.domain.search.CatalogQuery
 import com.agelectronica.doctor4assistant.domain.search.HybridProductSearchUseCase
+import com.agelectronica.doctor4assistant.domain.search.SynonymExpander
+import com.agelectronica.doctor4assistant.domain.orchestrator.SessionContext
+import com.agelectronica.doctor4assistant.domain.orchestrator.SearchExclusions
+import java.io.File
 import java.sql.DriverManager
 import java.sql.Connection
 import com.agelectronica.doctor4assistant.domain.orchestrator.TurnPlan
@@ -29,7 +33,7 @@ class HybridProductSearchTest {
                 buildList { while (rows.next()) add(List(rows.metaData.columnCount) { rows.getString(it + 1) }) }
             }
         }
-    })
+    }, SynonymExpander(File("src/main/assets/config/synonyms.json").readText()))
     @After fun close() = db.close()
     private fun results(text: String, limit: Int = 5) = runBlocking { searchOn(db).search(text, limit) }
     @Test fun exact() = assertEquals("EXACT_CODE", results("AB-1234").first().matchSource)
@@ -60,6 +64,35 @@ class HybridProductSearchTest {
                 assertEquals(product.catalogUrl, url)
                 assertEquals(product.numParte, java.net.URLDecoder.decode(url.substringAfter("busca="), "UTF-8"))
             }
+        }
+    }
+
+    @Test fun ranking() {
+        val engine = searchOn(db)
+        assertEquals(-3.0, engine.adjustment("Lente para cámara"), 0.0)
+        assertEquals(2.0, engine.adjustment("Módulo de cámara con cable"), 0.0)
+        assertEquals(2.0, engine.adjustment("Computadora"), 0.0)
+    }
+    @Test fun sessionFilterAndHistory() = runBlocking {
+        val engine = searchOn(db)
+        val filtered = engine.search("muéstrame productos sensor", excluded = SearchExclusions(setOf("CD99")))
+        assertEquals("AB-1234", filtered.single().numParte)
+        assertEquals("CD99", engine.search("azul", history = listOf("sensor")).first().numParte)
+        assertTrue(engine.search("sensor", excluded = SearchExclusions(terms = setOf("sensor"))).isEmpty())
+    }
+    @Test fun realSbc() {
+        DriverManager.getConnection("jdbc:sqlite:file:src/main/assets/knowledge/catalog_prebuilt.db?mode=ro").use { real ->
+            val engine = searchOn(real)
+            val session = SessionContext()
+            val q = "quiero mini computadoras de Raspberry Pi"
+            val found = runBlocking { engine.search(q, 5, excluded = session.prepare(q)) }
+            assertTrue(found.isNotEmpty())
+            assertTrue(found.first().ces.contains("raspberry", true) || found.first().numParte.contains("raspberry", true))
+            assertFalse(found.any { Regex("(?i)lente|carcasa|montura|cable|fuente|adaptador").containsMatchIn(it.ces) })
+            session.remember(found)
+            val next = runBlocking { engine.search("SBC", 5, excluded = session.prepare("eso no, busco SBC")) }
+            assertTrue(next.isNotEmpty())
+            assertTrue(next.none { it.numParte in session.lastShownSkus })
         }
     }
 }

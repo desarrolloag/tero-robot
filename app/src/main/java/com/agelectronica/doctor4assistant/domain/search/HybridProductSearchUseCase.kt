@@ -44,7 +44,7 @@ class HybridProductSearchUseCase internal constructor(
 
     private fun tokens(text: String) = expandQuery(text).split(Regex("""\s+"""))
         .map { plain(it.trim(',', '.', ';', ':', '?', '!', '"', '\'')) }
-        .filter { it.length >= 2 && it !in stopWords }.distinct().take(16)
+        .filter { (it.length >= 2 || it.toIntOrNull() != null) && it !in stopWords }.take(16)
 
     internal fun adjustment(part: String): Double {
         val words = categoryWords(part)
@@ -61,7 +61,7 @@ class HybridProductSearchUseCase internal constructor(
         excluded: SearchExclusions = SearchExclusions()
     ): List<ProductRecord> = withContext(Dispatchers.IO) {
         if (limit <= 0 || query.isBlank()) return@withContext emptyList()
-        val available = { word: String -> categoryWords(word).none { it in excluded.terms } }
+        val available = { word: String -> excluded.terms.isEmpty() || categoryWords(word).none { it in excluded.terms } }
         val current = tokens(query).filter(available)
         val previous = if (current.size < 2) history.asReversed().take(3).map { tokens(it).filter(available) }
             .firstOrNull { it.isNotEmpty() }.orEmpty() else emptyList()
@@ -102,7 +102,7 @@ class HybridProductSearchUseCase internal constructor(
         }
 
         val (rest, groups) = synonyms.expand(rawTokens.joinToString(" "))
-        fun clauses(text: String) = plainText(text).split(' ').filter { it.length >= 2 && it !in stopWords }
+        fun clauses(text: String) = plainText(text).split(' ').filter { (it.length >= 2 || it.toIntOrNull() != null) && it !in stopWords }
             .map { "\"${stem(it)}\"*" }.distinct()
         val primary = clauses(rest)
         val extra = if (current.isNotEmpty()) clauses(previous.joinToString(" ")) else emptyList()

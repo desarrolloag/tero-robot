@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
             am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, (max * 0.9).toInt(), 0)
         }
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+        if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
             requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -130,7 +130,7 @@ class MainActivity : ComponentActivity() {
                             aiConfig = aiConfig,
                             sucursalConfig = sucursalConfig,
                             onStartListening = {
-                                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                                if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
                                     == PackageManager.PERMISSION_GRANTED
                                 ) {
                                     viewModel.startListening()

@@ -15,6 +15,8 @@ class SynonymExpander(json: String) {
     fun expand(query: String): Pair<String, List<String>> {
         var rest = plainText(query).replace("sensor de temperatura", "sensor temperatura")
             .replace("motor de pasos", "motor pasos")
+            .replace("placa desarrollo", "placa de desarrollo")
+            .replace("ia borde", "ia en el borde")
         val groups = mutableListOf<String>()
         for ((pattern, alternatives) in rules) {
             val hit = pattern.find(rest) ?: continue
