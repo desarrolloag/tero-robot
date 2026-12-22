@@ -1,6 +1,17 @@
 package com.agelectronica.doctor4assistant.ui
 
 import android.Manifest
+import com.agelectronica.doctor4assistant.BuildConfig
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import android.app.ActivityManager
 import android.app.admin.DeviceAdminReceiver
 import android.app.admin.DevicePolicyManager
@@ -83,7 +94,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!BuildConfig.DEBUG) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         enableKioskImmersiveMode()
         // Volumen alto para piso de venta
         runCatching {
@@ -107,30 +121,40 @@ class MainActivity : ComponentActivity() {
                 BackHandler { /* La salida requiere autenticación. */ }
                 if (!screenStarted) return@MaterialTheme
                 key(session) {
-                    AssistantScreen(
-                        secrets = secrets,
-                        locked = locked,
-                        onExit = ::exitKiosk,
-                        state = state,
-                        aiConfig = aiConfig,
-                        sucursalConfig = sucursalConfig,
-                        onStartListening = {
-                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                                == PackageManager.PERMISSION_GRANTED
-                            ) {
-                                viewModel.startListening()
-                            } else {
-                                requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        onInterrupt = { viewModel.interruptAndListen() },
-                        onSubmitText = { viewModel.submitQuery(it) },
-                        onSelectModel = { viewModel.updateActiveModel(it) },
-                        onToggleContinuous = { viewModel.updateContinuousListening(it) },
-                        onSaveSucursal = { viewModel.updateSucursalConfig(it) },
-                        onResetSucursal = { viewModel.resetSucursalConfig() },
-                        onResetConversation = { viewModel.resetConversation() }
-                    )
+                    Box(Modifier.fillMaxSize()) {
+                        AssistantScreen(
+                            secrets = secrets,
+                            locked = locked,
+                            onExit = ::exitKiosk,
+                            state = state,
+                            aiConfig = aiConfig,
+                            sucursalConfig = sucursalConfig,
+                            onStartListening = {
+                                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                                    == PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    viewModel.startListening()
+                                } else {
+                                    requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            onInterrupt = { viewModel.interruptAndListen() },
+                            onSubmitText = { viewModel.submitQuery(it) },
+                            onSelectModel = { viewModel.updateActiveModel(it) },
+                            onToggleContinuous = { viewModel.updateContinuousListening(it) },
+                            onSaveSucursal = { viewModel.updateSucursalConfig(it) },
+                            onResetSucursal = { viewModel.resetSucursalConfig() },
+                            onResetConversation = { viewModel.resetConversation() }
+                        )
+                        if (BuildConfig.DEBUG) {
+                            val diagnostic by viewModel.diagnostic.collectAsState()
+                            if (diagnostic.isNotEmpty()) Text(
+                                diagnostic, fontSize = 11.sp, color = Color.White,
+                                modifier = Modifier.align(Alignment.TopEnd).background(Color.Black)
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

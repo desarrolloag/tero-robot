@@ -1,5 +1,8 @@
 package com.agelectronica.doctor4assistant.domain.orchestrator
 
+import com.agelectronica.doctor4assistant.BuildConfig
+import com.agelectronica.doctor4assistant.domain.Intent
+import com.agelectronica.doctor4assistant.domain.IntentClassifier
 import com.agelectronica.doctor4assistant.data.local.config.ConfigRepository
 import com.agelectronica.doctor4assistant.data.local.db.CatalogDatabaseHelper
 import com.agelectronica.doctor4assistant.data.local.knowledge.InstitutionalContextLoader
@@ -56,6 +59,21 @@ class JarvisAgentOrchestrator @Inject constructor(
     private val robotHardware: RobotHardwareController
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val session = SessionContext()
+    private val _diagnostic = MutableStateFlow("")
+    val diagnostic = _diagnostic.asStateFlow()
+    private var hideDiagnostic: Job? = null
+
+    private fun showDiagnostic(message: String) {
+        if (!BuildConfig.DEBUG) return
+        hideDiagnostic?.cancel()
+        _diagnostic.value = message
+        if (message.isNotEmpty()) hideDiagnostic = scope.launch {
+            delay(8_000)
+            _diagnostic.value = ""
+        }
+    }
+
     private var activeQueryJob: Job? = null
     private var idleJob: Job? = null
     private var foreground = false
@@ -78,7 +96,7 @@ class JarvisAgentOrchestrator @Inject constructor(
     private var silenceRetries = 0
 
     private companion object {
-        const val GREETING = "Hola, soy Tero, el asistente de AG Electrónica. Pregúntame por componentes, números de parte o soluciones de Edge AI. Prometo no juzgar ese proyecto que \"solo necesita una resistencia más\"."
+        const val GREETING = "Hola, soy TERO, el asistente de AG Electrónica. ¿En qué puedo ayudarte hoy?"
         const val IDLE_RESET_MS = 60_000L
         const val MIC_REOPEN_DELAY_MS = 450L
     }
@@ -155,6 +173,8 @@ class JarvisAgentOrchestrator @Inject constructor(
 
     /** Limpia historial y fichas (nuevo cliente). */
     fun resetConversation() {
+        session.reset()
+        showDiagnostic("")
         epoch++
         silenceRetries = 0
         idleJob?.cancel()
@@ -232,6 +252,10 @@ class JarvisAgentOrchestrator @Inject constructor(
         speechIn.stopListening()
         speechOut.stop()
 
+        showDiagnostic("")
+        val history = _uiState.value.turns.filter { it.isUser }.takeLast(3).map { it.text }
+        val institutional = IntentClassifier.classify(query, history) == Intent.INSTITUTIONAL
+        val exclusions = session.prepare(query)
         val userTurn = ChatTurn(isUser = true, text = query)
         val assistantTurnId = System.nanoTime()
 
@@ -252,7 +276,9 @@ class JarvisAgentOrchestrator @Inject constructor(
 
         activeQueryJob = scope.launch {
             val candidates = try {
-                hybridSearch.search(query, limit = 5)
+                if (institutional) emptyList() else hybridSearch.search(
+                    query, limit = 5, history = history, excluded = exclusions
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -261,6 +287,8 @@ class JarvisAgentOrchestrator @Inject constructor(
             }
             val buffer = StringBuilder()
             val aiCfg = configRepository.aiConfig.value
+            var model = ""
+            var http: Int? = null
             val error = try {
                 val catalogContext = if (candidates.isEmpty()) {
                     ""
@@ -272,7 +300,7 @@ class JarvisAgentOrchestrator @Inject constructor(
                 }
 
                 val sucursalCfg = configRepository.sucursalConfig.value
-                val systemPrompt = withContext(Dispatchers.Default) { contextLoader.buildSystemPrompt(query, sucursalCfg, catalogContext) }
+                val systemPrompt = withContext(Dispatchers.Default) { contextLoader.buildSystemPrompt(query, sucursalCfg, catalogContext, institutional) }
 
                 val historyMessages = _uiState.value.turns
                     .dropLast(1)
@@ -283,6 +311,7 @@ class JarvisAgentOrchestrator @Inject constructor(
 
                 val terminal = nimClient.streamChat(aiCfg, messages).firstOrNull { event ->
                     if (event is NimStreamEvent.Token) {
+                        model = event.model
                         buffer.append(event.text)
                         check(buffer.length <= 32768)
                         false
@@ -290,7 +319,7 @@ class JarvisAgentOrchestrator @Inject constructor(
                 }
                 when (terminal) {
                     NimStreamEvent.Completed -> null
-                    is NimStreamEvent.Error -> terminal.message
+                    is NimStreamEvent.Error -> terminal.message.also { http = terminal.status }
                     else -> "Respuesta incompleta"
                 }
             } catch (e: CancellationException) {
@@ -299,6 +328,23 @@ class JarvisAgentOrchestrator @Inject constructor(
                 "No fue posible completar la consulta."
             }
             val plan = TurnPlan.resolve(buffer.toString(), candidates, error != null)
+            session.remember(plan.products)
+            if (BuildConfig.DEBUG) {
+                val local = plan.products.isNotEmpty() && (error != null ||
+                    !Regex("""(?i)\[\d+]|mostrar\s*:?\s*\d""").containsMatchIn(buffer))
+                val label = when {
+                    "ultra" in model -> "Ultra"
+                    "lightning" in model -> "Lightning"
+                    "super" in model -> "SuperVL"
+                    else -> model
+                }
+                val diagnostic = buildList {
+                    if (error != null) add(http?.let { "ERROR RED: HTTP $it" } ?: "ERROR RED: $error")
+                    if (local) add("FALLBACK LOCAL")
+                    else if (error == null) add(if (buffer.isBlank()) "LLM: sin respuesta" else "LLM: $label")
+                }
+                showDiagnostic(diagnostic.joinToString(" · "))
+            }
             _uiState.update { state ->
                 state.copy(
                     activeProducts = plan.products,

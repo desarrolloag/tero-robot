@@ -1,4 +1,4 @@
-### TERO · AG Electrónica · DOCTOR4-ROBOT 1.3.1
+### TERO · AG Electrónica · DOCTOR4-ROBOT 1.4.0
 
 Asistente de tienda en español de México para Android 10 (API 29), pantalla vertical de 27 pulgadas, ABI `arm64-v8a`. Kotlin, Compose, Hilt, SQLite FTS5, SSE de NVIDIA NIM y QR locales. El movimiento del robot sigue simulado en `StubRobotController`; la integración del chasis requiere el SDK del fabricante.
 
@@ -22,7 +22,7 @@ adb install -r "$apk"
 
 La variante release usa R8 y exige firma. Conserva en privado `app/build/outputs/mapping/release/mapping.txt` junto a la versión distribuida. No instales un APK de prueba como propietario del equipo de tienda. Una firma distinta impide actualizar sobre la instalación existente.
 
-#### APK privado con la clave integrada (versión 1.3.1, código 8)
+#### APK privado con la clave integrada (versión 1.4.0, código 9)
 
 En el entorno autorizado, desde la raíz del clon, con Bash, Python 3, Git y las herramientas anteriores:
 
@@ -71,3 +71,7 @@ El primer paso genera una base intermedia, no la instales directamente. `--conte
 #### Prueba de aceptación en la tienda
 
 Comprueba el modelo y la conexión, voz es-MX, consulta `16SD`, pregunta por Jetson, compara el orden hablado con cada QR escaneado y prueba una consulta sin producto. Repite sin red, interrumpe una respuesta, envía la app a segundo plano en un entorno de ensayo, recrea la actividad y valida que no escuche fuera de pantalla y vuelva a responder. Verifica la salida por PIN y el bloqueo tras reiniciar la app. No sustituyas estas pruebas por las pruebas JVM.
+
+#### Validación en dispositivo
+
+El diagnóstico de origen (modelo, catálogo local o error de red) dura ocho segundos y solo aparece en debug. Esta variante permite captura de pantalla: no grabes el aprovisionamiento. Release conserva la protección contra capturas. La compilación privada comprueba el formato de la clave y el DEX principal de ambas variantes; no valida permisos de servicio ni conectividad. No distribuyas públicamente los binarios.

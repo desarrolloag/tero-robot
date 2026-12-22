@@ -16,6 +16,7 @@ class AssistantViewModel @Inject constructor(
     private val configRepository: ConfigRepository
 ) : ViewModel() {
 
+    val diagnostic: StateFlow<String> = orchestrator.diagnostic
     val uiState: StateFlow<AssistantUiState> = orchestrator.uiState
     val aiConfig: StateFlow<AiConfig> = configRepository.aiConfig
     val sucursalConfig: StateFlow<SucursalConfig> = configRepository.sucursalConfig

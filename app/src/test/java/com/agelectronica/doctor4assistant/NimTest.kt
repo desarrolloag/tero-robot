@@ -52,7 +52,7 @@ class NimTest {
     }
 
     @Test fun unauthorizedMovesToLightning() {
-        assertEquals(listOf(NimStreamEvent.Token("Hola"), NimStreamEvent.Completed), simulate(401, 200))
+        assertEquals(listOf(NimStreamEvent.Token("Hola", order[1]), NimStreamEvent.Completed), simulate(401, 200))
     }
     @Test fun forbiddenAndGoneMoveToSuper() {
         assertEquals(NimStreamEvent.Completed, simulate(403, 410, 200).last())

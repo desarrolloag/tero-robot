@@ -18,8 +18,8 @@ android {
         val key = System.getenv("TERO_EMBED_NVIDIA_KEY").orEmpty()
         require(key.matches(Regex("[A-Za-z0-9._-]*"))) { "Formato de clave no válido" }
         buildConfigField("String", "NVIDIA_KEY", "\"$key\"")
-        versionCode = 8
-        versionName = "1.3.1"
+        versionCode = 9
+        versionName = "1.4.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -51,6 +51,9 @@ android {
         }
         debug {
             isDebuggable = true
+            // Reducir dependencias para que BuildConfig quede en el DEX principal.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro", "debug.pro")
         }
     }
 

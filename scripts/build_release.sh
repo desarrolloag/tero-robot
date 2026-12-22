@@ -8,6 +8,9 @@ case "$out/" in "$PWD/"*) echo 'Usa una carpeta de salida fuera del repositorio.
 work=$(mktemp -d "$HOME/.tero-build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 # Construir solo los archivos registrados, sin intermediarios en el repositorio.
+key=$(python3 -c "import json;print(json.load(open('/home/ubuntu/.config/abacusai_auth_secrets.json'))['nvidia']['secrets']['api_key']['value'])")
+export TERO_EMBED_NVIDIA_KEY="$key"
+unset key
 git archive HEAD | tar -x -C "$work"
 cd "$work"
 python3 - <<'PY'
@@ -16,11 +19,11 @@ home = pathlib.Path.home()
 env = os.environ.copy()
 env.setdefault('ANDROID_HOME', str(home / 'sdk'))
 try:
-    with (home / '.config/abacusai_auth_secrets.json').open() as f:
-        key = json.load(f)['nvidia']['secrets']['api_key']['value'].strip()
-    if not key:
-        raise ValueError()
-    env['TERO_EMBED_NVIDIA_KEY'] = key
+    key = env['TERO_EMBED_NVIDIA_KEY']
+    if len(key) != 70 or not key.startswith('nvapi-') or any(
+        word in key.lower() for word in ('redacted', 'intentionally', 'placeholder')
+    ):
+        sys.exit('Formato de clave no válido; se cancela la compilación.')
     env.setdefault('TERO_STORE_FILE', str(home / 'sign/test.jks'))
     env.setdefault('TERO_KEY_ALIAS', 'prueba')
     if not env.get('TERO_STORE_PASSWORD'):
@@ -36,8 +39,20 @@ with subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.ST
             line = line.replace(env[name].encode(), b'[oculto]')
         sys.stdout.buffer.write(line)
         sys.stdout.buffer.flush()
-    sys.exit(build.wait())
+    if build.wait():
+        sys.exit('Gradle no completó la compilación.')
+
+import re, zipfile
+for variant in ('debug', 'release'):
+    with zipfile.ZipFile(f'app/build/outputs/apk/{variant}/app-{variant}.apk') as z:
+        dex = z.read('classes.dex')
+    count = len(re.findall(b'nvapi-', dex))
+    bad = b'REDACTED' in dex or b'intentionally' in dex
+    print(f'{variant}: nvapi en dex: {count}, placeholder: {bad}')
+    if not count or bad or key.encode() not in dex:
+        sys.exit('Error de empaquetado de Gradle: DEX principal no válido.')
 PY
+unset TERO_EMBED_NVIDIA_KEY
 mkdir -p "$out"
 for variant in debug release; do
     install -m 600 "app/build/outputs/apk/$variant/app-$variant.apk" "$out/app-$variant.apk"

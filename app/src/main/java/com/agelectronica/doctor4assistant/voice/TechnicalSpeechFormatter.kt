@@ -75,8 +75,29 @@ object TechnicalSpeechFormatter {
         }
     }
 
+    private val brands = mapOf(
+        "CREALITY" to "Creality", "OKAYSTAR" to "Okay Star", "SPRINGER" to "Springer",
+        "POWERHD" to "Power HD", "CPCREALITY" to "CP Creality", "SHUTTER" to "Shutter",
+        "TIMRS" to "timers", "FUTABA" to "Futaba", "WAVESHARE" to "Waveshare"
+    )
+    private val preserve = setOf("HDMI", "GPIO", "USB", "GND", "VCC", "PWM", "I2C", "SPI",
+        "UART", "TTL", "ADC", "DAC", "RGB", "PCB", "DC", "AC", "ID")
+    private val capitals = Regex("""\b\p{Lu}{3,}\b""")
+    private val garbage = Regex("""(?i)\b(el modelo que ves en pantalla|marca|ver detalles|escanea el qr(?: de cada opción para consultar precio y existencia\.?)?)\b\.?""")
+
     fun formatForSpeech(rawText: String): String {
-        var text = cleanForDisplay(rawText)
+        val normalized = capitals.replace(rawText) { match ->
+            val word = match.value
+            brands[word] ?: if (word in preserve) word else word.lowercase().replaceFirstChar { it.uppercase() }
+        }
+        var text = cleanForDisplay(stripMarker(normalized))
+            .replace(garbage, " ")
+            .replace(Regex("""(?i)\b12\s*MP\b"""), "doce megapíxeles")
+            .replace(Regex("""(?i)(\d+)\s*MP\b"""), "$1 megapíxeles")
+            .replace(Regex("""(?i)(\d+)\s*KG\b"""), "$1 kilogramos")
+            .replace(Regex("""(?i)(\d+)\s*mm\b"""), "$1 milímetros")
+            .replace(Regex("""(?i)\bPOS\b"""), "positivo")
+            .replace(Regex("""(?i)\bNEG\b"""), "negativo")
             .replace(Regex("https?://\\S+"), "nuestro sitio web agelectronica punto com")
             .let { codeRegex.replace(it) { m -> speakCode(m.value) } }
             // Evita "el el modelo que ves en pantalla"
@@ -123,6 +144,6 @@ object TechnicalSpeechFormatter {
         for ((pattern, repl) in replacements) {
             text = pattern.replace(text, repl)
         }
-        return text.replace(Regex("\\s+"), " ").trim()
+        return text.replace(OPAQUE_CODE, "").replace(Regex("\\s+"), " ").trim()
     }
 }

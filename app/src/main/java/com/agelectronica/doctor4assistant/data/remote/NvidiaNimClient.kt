@@ -22,9 +22,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 sealed class NimStreamEvent {
-    data class Token(val text: String) : NimStreamEvent()
+    data class Token(val text: String, val model: String = "") : NimStreamEvent()
     data object Completed : NimStreamEvent()
-    data class Error(val message: String) : NimStreamEvent()
+    data class Error(val message: String, val status: Int? = null) : NimStreamEvent()
 }
 
 @Singleton
@@ -109,7 +109,7 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
                         val delta = chunk.choices.firstOrNull()?.delta?.content
                             ?: chunk.choices.firstOrNull()?.message?.content
                         if (!delta.isNullOrEmpty()) {
-                            trySendBlocking(NimStreamEvent.Token(delta))
+                            trySendBlocking(NimStreamEvent.Token(delta, model))
                         }
                     }
                 }
@@ -134,7 +134,7 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
                         t != null -> "Sin conexión al servicio de IA."
                         else -> "Error desconocido de conexión con NVIDIA NIM."
                     }
-                    trySendBlocking(NimStreamEvent.Error(msg))
+                    trySendBlocking(NimStreamEvent.Error(msg, code))
                     close()
                 }
             }
