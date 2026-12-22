@@ -1,4 +1,4 @@
-### TERO · AG Electrónica · DOCTOR4-ROBOT 1.3.0
+### TERO · AG Electrónica · DOCTOR4-ROBOT 1.3.1
 
 Asistente de tienda en español de México para Android 10 (API 29), pantalla vertical de 27 pulgadas, ABI `arm64-v8a`. Kotlin, Compose, Hilt, SQLite FTS5, SSE de NVIDIA NIM y QR locales. El movimiento del robot sigue simulado en `StubRobotController`; la integración del chasis requiere el SDK del fabricante.
 
@@ -22,11 +22,23 @@ adb install -r "$apk"
 
 La variante release usa R8 y exige firma. Conserva en privado `app/build/outputs/mapping/release/mapping.txt` junto a la versión distribuida. No instales un APK de prueba como propietario del equipo de tienda. Una firma distinta impide actualizar sobre la instalación existente.
 
+#### APK privado con la clave integrada (versión 1.3.1, código 8)
+
+En el entorno autorizado, desde la raíz del clon, con Bash, Python 3, Git y las herramientas anteriores:
+
+```bash
+./scripts/build_release.sh "$HOME/tero-private"
+```
+
+El script compila el último commit (`HEAD`), no los cambios pendientes. Usa un directorio temporal privado fuera del clon y lee la clave de NVIDIA del almacén de secretos del entorno. Solo la pasa al proceso de compilación mediante `TERO_EMBED_NVIDIA_KEY`. Ejecuta las pruebas JVM y produce `app-debug.apk`, `app-release.apk` y los informes XML en la carpeta de salida. Por defecto usa el almacén de prueba `$HOME/sign/test.jks`, alias `prueba` y contraseña de `$HOME/sign/pass`. Para otra firma, configura las cuatro variables `TERO_*` de firma descritas arriba. La firma de prueba no es de producción. Una actualización requiere la misma firma que la aplicación instalada.
+
+**La clave embebida es extraíble del APK**, incluso con R8. Protege ambas variantes y el equipo de compilación. No subas estos APK a un repositorio público, al PR ni a artefactos públicos. La mejora recomendada es un proxy autenticado propio que mantenga la clave en el servidor. El script no modifica GitHub Actions. El workflow heredado aún puede inyectar una clave en los assets; no distribuyas sus APK. El parche `docs/ci-build-apk.patch` sigue pendiente de aplicación por un administrador autorizado.
+
 #### Preparación por el técnico, antes de exponer el robot al público
 
 1. En el primer inicio supervisado, concede el micrófono y crea un PIN único de 6 a 12 dígitos. No hay PIN de fábrica. No dejes que un cliente realice este paso. Al borrar los datos se pierde el aprovisionamiento. Después de cinco fallos el acceso se bloquea un minuto.
-2. En el engrane, desbloquea el panel, introduce la clave de NVIDIA y pulsa **Guardar clave**. El PIN y la clave se guardan con `EncryptedSharedPreferences` respaldadas por Android Keystore. Ambos se sustituyen sin revelar su valor; el PIN se cambia con **Cambiar PIN**. Configura sucursal, modelo y escucha; cierra el panel. El acceso desbloqueado caduca en dos minutos.
-3. Por defecto ni el flujo de CI ni los assets ni `BuildConfig` contienen credenciales. Solo para laboratorio, `TERO_EMBED_NVIDIA_KEY` permite inicializar `BuildConfig.NVIDIA_KEY` al compilar. **Esa variante sí deja la clave extraíble del binario** y en archivos de compilación: no uses esa variable para distribución. Prevalece la clave del panel. Rota cualquier clave usada en APK anteriores. Para evitar entregar el secreto al dispositivo, el siguiente paso es un proxy autenticado propio; no se presupone que exista.
+2. En la versión con clave integrada no tienes que pegarla. El panel muestra **Clave integrada en la app**. Para reemplazarla, usa **Sustituir clave** y **Guardar clave**. Una clave no vacía guardada en el panel tiene prioridad sobre la integrada, incluso después de actualizar. Si no existe ninguna clave, se puede registrar desde el panel. La compilación normal sin la variable de integración no incorpora una clave en BuildConfig.
+3. El PIN y la sustitución local se almacenan con `EncryptedSharedPreferences` y Android Keystore. Usa **Cambiar PIN** para rotarlo. El acceso desbloqueado caduca en dos minutos. Configura la sucursal, el modelo y la escucha antes de cerrar el panel.
 4. Para bloqueo real, el administrador del equipo debe incluir `com.agelectronica.doctor4assistant` en la lista permitida de Lock Task. Si ya hay administración corporativa, usa esa consola. Solo en un dispositivo dedicado, autorizado y apto para aprovisionamiento (sin cuentas ni otro propietario), se puede designar a TERO como propietario tras instalar la versión definitiva:
 
 ```bash
@@ -37,7 +49,7 @@ Este cambio da control administrativo persistente y puede requerir restablecer e
 
 #### Voz, catálogo y configuración
 
-`app/src/main/assets/config/ai_config.json` fija `maxTokens` en 420. Modelo inicial: `nvidia/nemotron-3.5-lightning-30b-a3b`; alternativas configuradas ante 404/410: `nvidia/nemotron-3-ultra-550b-a55b` y `nvidia/nemotron-3.5-super-vl-120b-a12b`. Su disponibilidad depende del proveedor. La ficha de sucursal está en `sucursal_config.json` o en el panel local.
+`app/src/main/assets/config/ai_config.json` fija `maxTokens` en 420. Modelo inicial: `nvidia/nemotron-3-ultra-550b-a55b`; alternativas: `nvidia/nemotron-3.5-lightning-30b-a3b` y `nvidia/nemotron-3.5-super-vl-120b-a12b`. Una selección explícita previa del panel se respeta. Ante 401, 403, 404 o 410 se cambia al siguiente modelo sin repetir ninguno en un turno. El registro `TERO.NIM` indica el modelo solicitado y el conectado. Un cambio de modelo no soluciona una clave inválida para toda la cuenta. Su disponibilidad depende del proveedor. La ficha de sucursal está en `sucursal_config.json` o en el panel local.
 
 Se presentan hasta cinco candidatos numerados. `TurnPlan.resolve` toma referencias `[n]` de las primeras cuatro frases, con prioridad sobre el marcador final `MOSTRAR`. `NINGUNO` suprime las fichas; se ignoran duplicados e índices no válidos. Si faltan ambas señales, se usan los primeros tres candidatos en el orden original, también sin red. Es una recuperación de coincidencias locales, no una inferencia sobre la intención del modelo. La descripción breve del catálogo y la posición de cada ficha se generan juntas. El enlace usa `numParte` codificado. La respuesta informativa sin recomendaciones conserva el texto del modelo. Se recibe SSE pero se espera la validación antes de hablar: puede aumentar el tiempo hasta la primera palabra. Los motores pertenecen al proceso; al ir a segundo plano se cancela el turno, se cierra el micrófono y se limpia la conversación.
 
