@@ -1,0 +1,27 @@
+diff --git a/.github/workflows/build-apk.yml b/.github/workflows/build-apk.yml
+index c248199..2ae8ceb 100644
+--- a/.github/workflows/build-apk.yml
++++ b/.github/workflows/build-apk.yml
+@@ -8,21 +8,9 @@ jobs:
+       - uses: actions/setup-java@v4
+         with: { distribution: temurin, java-version: '17' }
+       - uses: gradle/actions/setup-gradle@v4
+-        with: { gradle-version: '8.4' }
+-      - name: Insertar API key de NVIDIA
+-        env:
+-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+-        run: |
+-          python3 - <<'PY'
+-          import json, os
+-          p = "app/src/main/assets/config/ai_config.json"
+-          c = json.load(open(p))
+-          c["apiKey"] = os.environ.get("NVIDIA_API_KEY", "")
+-          json.dump(c, open(p, "w"), indent=2)
+-          PY
+       - name: Compilar
+         shell: bash
+-        run: gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
++        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+       - name: Resumen del error
+         if: failure()
+         shell: bash
