@@ -4,21 +4,28 @@ import re
 import sqlite3
 import time
 
-INPUT_JSON = "/working_dir/c_826b776caf1e6547/user_uploaded_files/ttl=63d/user_uploaded/num partes.json"
-PROJECT_DIR = "/working_dir/c_826b776caf1e6547/artifacts/file_generation/ttl=63d/intermediate/Doctor4RobotAssistant"
-OUT_DB = os.path.join(PROJECT_DIR, "app/src/main/assets/knowledge/catalog_prebuilt.db")
-OUT_CTX = os.path.join(PROJECT_DIR, "app/src/main/assets/knowledge/contexto_institucional.txt")
-SRC_CTX = "/working_dir/c_826b776caf1e6547/user_uploaded_files/ttl=63d/user_uploaded/DOCUMENTO MAESTRO DE CONTEXTO INSTITUCIONAL.txt"
+import argparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-os.makedirs(os.path.dirname(OUT_DB), exist_ok=True)
-if os.path.exists(OUT_DB):
-    os.remove(OUT_DB)
+parser = argparse.ArgumentParser(
+    description="Genera la base intermedia para la integración del árbol"
+)
+parser.add_argument("input", type=Path, help="JSON con RECORDS")
+parser.add_argument("output", type=Path, help="Base intermedia SQLite")
+parser.add_argument("--context", type=Path, help="Texto institucional UTF-8 opcional")
+args = parser.parse_args()
+args.output.parent.mkdir(parents=True, exist_ok=True)
+work = TemporaryDirectory(dir=args.output.parent)
+OUT_DB = Path(work.name) / "base.db"
+
 
 def normalize_code(val: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", val.upper())
 
+
 t0 = time.time()
-with open(INPUT_JSON, "r", encoding="utf-8", errors="replace") as f:
+with open(args.input, encoding="utf-8") as f:
     data = json.load(f)
 
 records = data.get("RECORDS", [])
@@ -29,9 +36,16 @@ for r in records:
         continue
     num_parte = str(r.get("NUM_PARTE", "")).strip()
     parte = str(r.get("PARTE", "")).strip()
-    if not num_parte and not parte:
+    if not num_parte:
+        num_parte = parte
+    if not normalize_code(num_parte):
         continue
-    valid_rows.append((num_parte, parte, normalize_code(num_parte), normalize_code(parte), ces))
+    valid_rows.append(
+        (num_parte, parte, normalize_code(num_parte), normalize_code(parte), ces)
+    )
+
+if not valid_rows:
+    raise ValueError("El archivo no contiene productos válidos")
 
 conn = sqlite3.connect(OUT_DB)
 cur = conn.cursor()
@@ -52,7 +66,7 @@ CREATE TABLE products (
 
 cur.executemany(
     "INSERT INTO products (num_parte, parte, code_norm, parte_norm, ces) VALUES (?, ?, ?, ?, ?)",
-    valid_rows
+    valid_rows,
 )
 
 cur.execute("CREATE INDEX idx_products_code_norm ON products(code_norm)")
@@ -69,28 +83,16 @@ CREATE VIRTUAL TABLE products_fts USING fts5(
 )
 """)
 cur.execute("INSERT INTO products_fts(products_fts) VALUES('rebuild')")
-conn.commit(); cur.execute("VACUUM")
+conn.commit()
+cur.execute("VACUUM")
 conn.commit()
 
-# Verify speed & accuracy
-t_q = time.time()
-res1 = cur.execute("SELECT num_parte, parte, ces FROM products WHERE code_norm = ?", ("16SD",)).fetchall()
-res2 = cur.execute("""
-    SELECT p.num_parte, p.parte, p.ces
-    FROM products_fts f
-    JOIN products p ON p.id = f.rowid
-    WHERE products_fts MATCH 'capacitor* AND poliester*'
-    ORDER BY bm25(products_fts, 10.0, 8.0, 1.0)
-    LIMIT 5
-""").fetchall()
-q_ms = (time.time() - t_q) * 1000
 conn.close()
-
-# Copy institutional context
-with open(SRC_CTX, "r", encoding="utf-8", errors="replace") as src, open(OUT_CTX, "w", encoding="utf-8") as dst:
-    dst.write(src.read())
-
-print(f"Built {OUT_DB} in {time.time() - t0:.2f}s")
-print(f"Valid rows indexed: {len(valid_rows)}, DB size: {os.path.getsize(OUT_DB):,} bytes")
-print(f"Sample exact query (16SD): {res1}")
-print(f"Sample FTS5 query (capacitor* AND poliester*): {len(res2)} hits in {q_ms:.2f}ms")
+if args.context:
+    context = args.context.read_text(encoding="utf-8")
+    (args.output.parent / "contexto_institucional.txt").write_text(
+        context, encoding="utf-8"
+    )
+os.replace(OUT_DB, args.output)
+work.cleanup()
+print(f"Base: {args.output}, {len(valid_rows)} registros, {time.time() - t0:.2f} s")
