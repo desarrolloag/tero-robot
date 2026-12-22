@@ -1,0 +1,45 @@
+name: Compilar APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar estructura
+        shell: bash
+        run: |
+          ls -la
+          test -f settings.gradle.kts || { echo "::error::No está settings.gradle.kts en la raíz: los archivos quedaron dentro de una subcarpeta"; exit 1; }
+          test -f app/src/main/assets/config/ai_config.json || { echo "::error::Falta app/src/main/assets/config/ai_config.json"; exit 1; }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.4' }
+      - name: Insertar API key de NVIDIA
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          p = "app/src/main/assets/config/ai_config.json"
+          c = json.load(open(p, encoding="utf-8-sig"))
+          c["apiKey"] = os.environ.get("NVIDIA_API_KEY", "")
+          json.dump(c, open(p, "w", encoding="utf-8"), indent=2)
+          PY
+      - name: Compilar
+        shell: bash
+        run: gradle assembleDebug --no-daemon --console=plain 2>&1 | tee build.log
+      - name: Resumen del error
+        if: failure()
+        shell: bash
+        run: |
+          echo '### Resumen' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f build.log ]; then
+            grep -E '^e: |error:|What went wrong|Could not resolve' -A3 build.log | head -60 >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'La compilación no llegó a ejecutarse. Revisa el paso marcado en rojo.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doctor4-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
