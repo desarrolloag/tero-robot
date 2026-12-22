@@ -13,16 +13,12 @@ object TechnicalSpeechFormatter {
         .trim()
 
     /** Quita la línea de control "MOSTRAR: 1,2" (completa o a medias) del texto del modelo. */
-    fun stripMarker(t: String): String {
-        val i = t.indexOf("MOSTRAR")
-        if (i >= 0) return t.substring(0, i).trimEnd()
-        for (n in 6 downTo 1) {
-            if (t.endsWith("MOSTRAR".substring(0, n)) && (t.length == n || t[t.length - n - 1] == '\n')) {
-                return t.dropLast(n).trimEnd()
-            }
-        }
-        return t
-    }
+    val marker = Regex("""(?im)(?:^|\s)\s*\**mostrar\b(?:[ \t]*:[ \t]*|[ \t]+(?=\d|ninguno))([^\r\n]*)""")
+    private val incomplete = Regex("""(?i)(?:^|\n)\s*\**m(?:o(?:s(?:t(?:r(?:a(?:r)?)?)?)?)?)?\s*$""")
+
+    fun stripMarker(t: String): String = incomplete.replace(
+        marker.find(t)?.let { t.take(it.range.first) } ?: t, ""
+    ).trimEnd()
 
     private val leakRegex = Regex(
         "modelo de lenguaje|(creado|entrenado|desarrollado) por (nvidia|investigadores|un equipo)|investigadores de|nemotron|soy una? (ia|inteligencia artificial)|large language",
@@ -48,12 +44,14 @@ object TechnicalSpeechFormatter {
 
     /** Corrige errores típicos del dictado: "envidia Jackson" -> "NVIDIA Jetson". */
     fun fixDictation(raw: String): String = raw
+        .replace(Regex("""(?i)\b(?:rasberi|rasberry|raspberi)\s+(?:pai|pi)\b"""), "Raspberry Pi")
+        .replace(Regex("""(?i)\besp\s+32\b"""), "ESP32")
         .replace(Regex("\\b(?:envidia|en vidia|nvidia)\\b", RegexOption.IGNORE_CASE), "NVIDIA")
         .replace(Regex("\\b($jetsonVariants)\\b", RegexOption.IGNORE_CASE)) { m ->
             // "Jason/Jackson" solo se corrige si el contexto es de tarjetas NVIDIA
             val v = m.value.lowercase()
             val ambiguous = v == "jason" || v == "jackson" || v == "jaxon"
-            if (!ambiguous || Regex("nvidia|orin|nano|xavier|agx|kit", RegexOption.IGNORE_CASE).containsMatchIn(raw)) "Jetson" else m.value
+            if (!ambiguous || Regex("nvidia|orin|nano|xavier|agx|kit", RegexOption.IGNORE_CASE).containsMatchIn(raw.replace("envidia", "nvidia", ignoreCase = true))) "Jetson" else m.value
         }
 
     private val codeRegex = Regex("\\b[A-Za-z0-9]+(?:[-_/][A-Za-z0-9]+)+\\b|\\b[A-Za-z0-9]{7,}\\b")
@@ -64,7 +62,7 @@ object TechnicalSpeechFormatter {
      * Códigos opacos como AN80T51 no se deletrean: se remite a la pantalla.
      */
     private fun speakCode(token: String): String {
-        if (numberUnit.matches(token)) return token
+        if (numberUnit.matches(token) || token.endsWith("KOHMS", ignoreCase = true)) return token
         val parts = token.split(Regex("[-_/]"))
         val hasDigit = token.any { it.isDigit() }
         if (parts.size == 1) {
@@ -96,8 +94,8 @@ object TechnicalSpeechFormatter {
             Regex("\\b(\\d+(?:\\.\\d+)?)\\s*V\\b") to "$1 volts",
             Regex("\\b(\\d+(?:\\.\\d+)?)\\s*mA\\b") to "$1 miliamperes",
             Regex("\\b(\\d+(?:\\.\\d+)?)\\s*A\\b") to "$1 amperes",
-            Regex("\\b(\\d+(?:\\.\\d+)?)\\s*kΩ|\\b(\\d+(?:\\.\\d+)?)\\s*KOHMS?\\b", RegexOption.IGNORE_CASE) to "$1 kilohms",
-            Regex("\\b(\\d+(?:\\.\\d+)?)\\s*Ω|\\b(\\d+(?:\\.\\d+)?)\\s*OHMS?\\b", RegexOption.IGNORE_CASE) to "$1 ohms",
+            Regex("\\b(\\d+(?:\\.\\d+)?)\\s*(?:kΩ|KOHMS?)\\b", RegexOption.IGNORE_CASE) to "$1 kilohms",
+            Regex("\\b(\\d+(?:\\.\\d+)?)\\s*(?:Ω|OHMS?)\\b", RegexOption.IGNORE_CASE) to "$1 ohms",
             Regex("\\b(\\d+(?:\\.\\d+)?)\\s*MHz\\b", RegexOption.IGNORE_CASE) to "$1 megahertz",
             Regex("\\b(\\d+(?:\\.\\d+)?)\\s*GHz\\b", RegexOption.IGNORE_CASE) to "$1 gigahertz",
             Regex("\\b(\\d+(?:\\.\\d+)?)\\s*kHz\\b", RegexOption.IGNORE_CASE) to "$1 kilohertz",

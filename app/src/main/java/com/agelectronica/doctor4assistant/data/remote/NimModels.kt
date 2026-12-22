@@ -15,7 +15,7 @@ data class ChatCompletionRequest(
     val messages: List<ChatMessageDto>,
     val temperature: Double = 0.25,
     @SerialName("max_tokens")
-    val maxTokens: Int = 650,
+    val maxTokens: Int,
     val stream: Boolean = true,
     @SerialName("chat_template_kwargs")
     val chatTemplateKwargs: Map<String, Boolean>? = null

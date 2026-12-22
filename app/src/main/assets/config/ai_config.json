@@ -1,6 +1,5 @@
 {
   "endpointUrl": "https://integrate.api.nvidia.com/v1/chat/completions",
-  "apiKey": "",
   "activeModel": "nvidia/nemotron-3.5-lightning-30b-a3b",
   "availableModels": [
     "nvidia/nemotron-3.5-lightning-30b-a3b",
@@ -10,6 +9,5 @@
   "temperature": 0.25,
   "maxTokens": 420,
   "stream": true,
-  "kioskPin": "2026",
   "continuousListeningDefault": true
 }

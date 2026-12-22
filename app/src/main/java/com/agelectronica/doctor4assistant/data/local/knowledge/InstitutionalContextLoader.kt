@@ -7,20 +7,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class InstitutionalContextLoader @Inject constructor(
-    @ApplicationContext private val context: Context
+class InstitutionalContextLoader internal constructor(
+    private val source: (String) -> String
 ) {
-    private val fullText: String by lazy {
-        context.assets.open("knowledge/contexto_institucional.txt")
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-    }
+    @Inject constructor(@ApplicationContext context: Context) : this({ file ->
+        context.assets.open("knowledge/$file").bufferedReader(Charsets.UTF_8).use { it.readText() }
+    })
 
-    private val mapaProductos: String by lazy {
-        runCatching {
-            context.assets.open("knowledge/mapa_productos.txt").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrDefault("")
-    }
+    private val fullText by lazy { source("contexto_institucional.txt") }
+    private val mapaProductos by lazy { source("mapa_productos.txt") }
 
     private val sections: List<Pair<String, String>> by lazy {
         val regex = Regex("(?m)^(\\d+\\.\\s+[A-ZÁÉÍÓÚÑ\\s:]+)$")
@@ -41,7 +36,7 @@ class InstitutionalContextLoader @Inject constructor(
         sucursal: SucursalConfig,
         catalogContext: String
     ): String {
-        val alwaysIncludePrefixes = listOf("1.", "10.", "11.", "12.", "13.", "15.")
+        val alwaysIncludePrefixes = listOf("1.", "7.", "10.", "11.", "12.", "13.", "15.")
         val coreSections = sections.filter { (title, _) ->
             alwaysIncludePrefixes.any { title.startsWith(it) }
         }
@@ -61,6 +56,22 @@ class InstitutionalContextLoader @Inject constructor(
             .sortedByDescending { it.second }
             .take(2)
             .map { it.first }
+
+        fun terms(text: String) = java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("""\p{M}+"""), "").split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 || it in setOf("3d", "ai", "ia", "pi") }
+            .map { it.removeSuffix("s") }.toSet()
+        val wanted = terms(userQuery) - setOf("para", "con", "una", "que", "por", "del", "parte", "numero", "lo", "la")
+        val relevantMap = mapaProductos.lineSequence().map { line ->
+            val title = line.substringBefore(": ")
+            val categories = line.substringAfter(": ").split("; ")
+            val hits = categories.filter { terms(it).intersect(wanted).isNotEmpty() }
+            val titleScore = terms(title.substringBefore(" (")).intersect(wanted).size
+            val sample = if (titleScore > 0) hits + categories else hits
+            val excerpt = title + ": " + sample.distinct().take(12).joinToString("; ")
+            excerpt to (titleScore * 10 + hits.size)
+        }.filter { it.second > 0 }.sortedByDescending { it.second }.take(2)
+            .joinToString("\n") { it.first }
 
         val sucursalBlock = buildString {
             appendLine("=== CONFIGURACIÓN DE SUCURSAL ACTUAL ===")
@@ -103,17 +114,17 @@ class InstitutionalContextLoader @Inject constructor(
                 appendLine(body)
                 appendLine()
             }
-            if (mapaProductos.isNotBlank()) {
+            if (relevantMap.isNotBlank()) {
                 appendLine()
                 appendLine("=== MAPA DE PRODUCTOS QUE VENDE AG ELECTRÓNICA (líneas, categorías y marcas) ===")
-                appendLine(mapaProductos)
+                appendLine(relevantMap)
                 appendLine("REGLAS DEL MAPA: si el cliente pregunta por una marca, línea o categoría que aparece en este mapa, confirma que SÍ la manejamos, aunque no veas un modelo exacto en los resultados. Si NO aparece ni en el mapa ni en los resultados, di que no lo ves en tu catálogo y que un asesor puede confirmarlo. Nunca digas \"no sé si vendemos\" de algo que está en el mapa. Un producto con LÍNEA/CATEGORÍA en los resultados SÍ está en el catálogo y tiene número de parte.")
             }
             if (catalogContext.isNotBlank()) {
                 appendLine("=== CANDIDATOS DEL CATÁLOGO (numerados) ===")
                 appendLine(catalogContext)
                 appendLine("Recomienda SOLO productos de esta lista y habla únicamente de los que vas a mostrar. Si ninguno es relevante para lo que pidió el cliente, dilo con naturalidad y no los recomiendes.")
-                appendLine("FORMATO OBLIGATORIO: termina tu respuesta con una última línea separada exactamente así: MOSTRAR: 1,3 (los números [n] de los productos que mencionaste, máximo 3) o MOSTRAR: NINGUNO. Esa línea no se lee en voz alta ni la ve el cliente.")
+                appendLine("Para recomendar, escribe SOLO referencias [n] en orden de preferencia, máximo tres, y termina en otra línea con MOSTRAR: 1,3 usando esos mismos índices. La aplicación lee los nombres y genera los QR. Para consultas informativas o sin opciones pertinentes, responde normalmente sin referencias y termina con MOSTRAR: NINGUNO.")
             } else {
                 appendLine("=== CATÁLOGO LOCAL ===")
                 appendLine("No se encontraron coincidencias directas en el catálogo local para esta consulta.")

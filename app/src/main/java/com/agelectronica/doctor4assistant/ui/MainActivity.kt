@@ -1,6 +1,16 @@
 package com.agelectronica.doctor4assistant.ui
 
 import android.Manifest
+import android.app.ActivityManager
+import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.agelectronica.doctor4assistant.data.local.config.DeviceSecrets
+import javax.inject.Inject
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
@@ -16,22 +26,64 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
 
+class KioskAdmin : DeviceAdminReceiver()
+
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    @Inject lateinit var secrets: DeviceSecrets
+    private var screenStarted by mutableStateOf(false)
+    private var locked by mutableStateOf(false)
+    private var session by mutableStateOf(0)
+    private var exiting = false
+
+    override fun onStart() {
+        super.onStart()
+        screenStarted = true
+        viewModel.onStart(checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (exiting) return
+        val policy = getSystemService(DevicePolicyManager::class.java)
+        val activity = getSystemService(ActivityManager::class.java)
+        runCatching {
+            if (policy.isDeviceOwnerApp(packageName)) {
+                policy.setLockTaskPackages(ComponentName(this, KioskAdmin::class.java), arrayOf(packageName))
+            }
+            if (policy.isLockTaskPermitted(packageName) &&
+                activity.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) startLockTask()
+        }
+        locked = activity.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
+    }
+
+    override fun onStop() {
+        session++
+        screenStarted = false
+        viewModel.onStop()
+        super.onStop()
+    }
+
+    private fun exitKiosk() {
+        if (locked && runCatching { stopLockTask() }.isFailure) return
+        exiting = true
+        finishAndRemoveTask()
+    }
 
     private val viewModel: AssistantViewModel by viewModels()
 
     private val requestMicPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
+        if (granted && screenStarted && secrets.configured) {
             viewModel.startListening()
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_SECURE)
         enableKioskImmersiveMode()
         // Volumen alto para piso de venta
         runCatching {
@@ -52,27 +104,34 @@ class MainActivity : ComponentActivity() {
             val sucursalConfig by viewModel.sucursalConfig.collectAsState()
 
             MaterialTheme(colorScheme = darkColorScheme()) {
-                AssistantScreen(
-                    state = state,
-                    aiConfig = aiConfig,
-                    sucursalConfig = sucursalConfig,
-                    onStartListening = {
-                        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-                            == PackageManager.PERMISSION_GRANTED
-                        ) {
-                            viewModel.startListening()
-                        } else {
-                            requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    onInterrupt = { viewModel.interruptAndListen() },
-                    onSubmitText = { viewModel.submitQuery(it) },
-                    onSelectModel = { viewModel.updateActiveModel(it) },
-                    onToggleContinuous = { viewModel.updateContinuousListening(it) },
-                    onSaveSucursal = { viewModel.updateSucursalConfig(it) },
-                    onResetSucursal = { viewModel.resetSucursalConfig() },
-                    onResetConversation = { viewModel.resetConversation() }
-                )
+                BackHandler { /* La salida requiere autenticación. */ }
+                if (!screenStarted) return@MaterialTheme
+                key(session) {
+                    AssistantScreen(
+                        secrets = secrets,
+                        locked = locked,
+                        onExit = ::exitKiosk,
+                        state = state,
+                        aiConfig = aiConfig,
+                        sucursalConfig = sucursalConfig,
+                        onStartListening = {
+                            if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                                == PackageManager.PERMISSION_GRANTED
+                            ) {
+                                viewModel.startListening()
+                            } else {
+                                requestMicPermission.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        onInterrupt = { viewModel.interruptAndListen() },
+                        onSubmitText = { viewModel.submitQuery(it) },
+                        onSelectModel = { viewModel.updateActiveModel(it) },
+                        onToggleContinuous = { viewModel.updateContinuousListening(it) },
+                        onSaveSucursal = { viewModel.updateSucursalConfig(it) },
+                        onResetSucursal = { viewModel.resetSucursalConfig() },
+                        onResetConversation = { viewModel.resetConversation() }
+                    )
+                }
             }
         }
     }

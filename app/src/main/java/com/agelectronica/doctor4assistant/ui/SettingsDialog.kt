@@ -10,10 +10,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.agelectronica.doctor4assistant.data.local.config.AiConfig
+import com.agelectronica.doctor4assistant.data.local.config.DeviceSecrets
 import com.agelectronica.doctor4assistant.data.local.config.SucursalConfig
 
 @Composable
 fun SettingsDialog(
+    secrets: DeviceSecrets,
+    locked: Boolean,
+    onExit: () -> Unit,
     aiConfig: AiConfig,
     sucursalConfig: SucursalConfig,
     sttAvailable: Boolean,
@@ -24,6 +28,10 @@ fun SettingsDialog(
     onSaveSucursal: (SucursalConfig) -> Unit,
     onResetSucursal: () -> Unit
 ) {
+    var initial by remember { mutableStateOf(!secrets.configured) }
+    var confirmation by remember { mutableStateOf("") }
+    var key by remember { mutableStateOf("") }
+    var notice by remember { mutableStateOf("") }
     var pinInput by remember { mutableStateOf("") }
     var unlocked by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf(false) }
@@ -34,6 +42,12 @@ fun SettingsDialog(
     var telefono by remember(sucursalConfig) { mutableStateOf(sucursalConfig.telefono) }
     var whatsapp by remember(sucursalConfig) { mutableStateOf(sucursalConfig.whatsapp) }
 
+    LaunchedEffect(unlocked) {
+        if (unlocked) {
+            kotlinx.coroutines.delay(120_000)
+            onDismiss()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -45,7 +59,7 @@ fun SettingsDialog(
         text = {
             if (!unlocked) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Ingresa el PIN de administrador (por defecto: ${aiConfig.kioskPin}):")
+                    Text(if (initial) "Instalación: crea un PIN de 6 a 12 dígitos" else "Ingresa el PIN de administrador")
                     OutlinedTextField(
                         value = pinInput,
                         onValueChange = {
@@ -53,12 +67,16 @@ fun SettingsDialog(
                             pinError = false
                         },
                         label = { Text("PIN") },
+                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                        ),
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         isError = pinError
                     )
+                    if (initial) SecretField("Confirma el PIN", confirmation) { confirmation = it }
                     if (pinError) {
-                        Text("PIN incorrecto", color = MaterialTheme.colorScheme.error)
+                        Text("PIN no válido o acceso temporalmente bloqueado", color = MaterialTheme.colorScheme.error)
                     }
                 }
             } else {
@@ -73,6 +91,21 @@ fun SettingsDialog(
                     Text("• Productos indexados (FTS5): $indexedCount")
                     Text("• STT nativo Google (es-MX): ${if (sttAvailable) "Disponible" else "No disponible en esta ROM (usar teclado)"}")
 
+                    Text(if (locked) "Kiosco bloqueado" else "Atención: kiosco sin bloqueo administrativo")
+                    Button(onClick = onExit) { Text("Salir del kiosco") }
+                    SecretField("Nuevo PIN (6 a 12 dígitos)", pinInput) { pinInput = it }
+                    SecretField("Confirma el PIN", confirmation) { confirmation = it }
+                    Button(onClick = {
+                        notice = if (pinInput == confirmation && secrets.setPin(pinInput)) "PIN actualizado" else "Verifica ambos campos"
+                        pinInput = ""
+                        confirmation = ""
+                    }) { Text("Cambiar PIN") }
+                    SecretField("Clave de NVIDIA", key) { key = it }
+                    Button(onClick = {
+                        notice = if (secrets.setApiKey(key.trim())) "Clave actualizada" else "Clave no válida"
+                        key = ""
+                    }) { Text("Guardar clave") }
+                    Text(notice)
                     HorizontalDivider()
                     Text("Modelo NVIDIA NIM activo", fontWeight = FontWeight.Bold)
                     aiConfig.availableModels.forEach { model ->
@@ -117,9 +150,14 @@ fun SettingsDialog(
         confirmButton = {
             if (!unlocked) {
                 Button(onClick = {
-                    if (pinInput == aiConfig.kioskPin) unlocked = true else pinError = true
+                    unlocked = if (initial) pinInput == confirmation && secrets.setPin(pinInput)
+                        else secrets.verify(pinInput)
+                    initial = !secrets.configured
+                    pinError = !unlocked
+                    pinInput = ""
+                    confirmation = ""
                 }) {
-                    Text("Desbloquear")
+                    Text(if (initial) "Crear PIN" else "Desbloquear")
                 }
             } else {
                 Button(onClick = {
@@ -145,10 +183,19 @@ fun SettingsDialog(
                         Text("Restaurar JSON")
                     }
                 }
-                TextButton(onClick = onDismiss) {
+                if (!initial) TextButton(onClick = onDismiss) {
                     Text("Cerrar")
                 }
             }
         }
     )
+}
+
+@Composable
+private fun SecretField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(value, onChange, label = { Text(label) }, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password
+        ))
 }

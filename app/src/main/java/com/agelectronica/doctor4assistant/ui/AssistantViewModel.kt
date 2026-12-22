@@ -30,8 +30,7 @@ class AssistantViewModel @Inject constructor(
     fun updateSucursalConfig(cfg: SucursalConfig) = configRepository.updateSucursalConfig(cfg)
     fun resetSucursalConfig() = configRepository.resetSucursalConfig()
 
-    override fun onCleared() {
-        super.onCleared()
-        orchestrator.shutdown()
-    }
+    // Los motores pertenecen al proceso, no a una instancia de Activity.
+    fun onStart(permitted: Boolean) = orchestrator.onStart(permitted)
+    fun onStop() = orchestrator.onStop()
 }

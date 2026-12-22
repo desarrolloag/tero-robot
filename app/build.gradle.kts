@@ -13,9 +13,13 @@ android {
     defaultConfig {
         applicationId = "com.agelectronica.doctor4assistant"
         minSdk = 26
-        targetSdk = 29
-        versionCode = 6
-        versionName = "1.2.0"
+        targetSdk = 34
+        // Opcional para laboratorios; en tienda se aprovisiona desde el panel cifrado.
+        val key = System.getenv("TERO_EMBED_NVIDIA_KEY").orEmpty()
+        require(key.matches(Regex("[A-Za-z0-9._-]*"))) { "Formato de clave no válido" }
+        buildConfigField("String", "NVIDIA_KEY", "\"$key\"")
+        versionCode = 7
+        versionName = "1.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -27,9 +31,19 @@ android {
         }
     }
 
+    signingConfigs {
+        create("production") {
+            storeFile = System.getenv("TERO_STORE_FILE")?.let { file(it) }
+            storePassword = System.getenv("TERO_STORE_PASSWORD")
+            keyAlias = System.getenv("TERO_KEY_ALIAS")
+            keyPassword = System.getenv("TERO_KEY_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            signingConfig = signingConfigs.getByName("production")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -70,6 +84,12 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.mockito:mockito-core:5.11.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
+    testImplementation("org.xerial:sqlite-jdbc:3.45.3.0")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.google.errorprone:error_prone_annotations:2.26.1")
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
