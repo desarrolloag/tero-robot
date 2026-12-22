@@ -21,6 +21,7 @@ class SpeechInputManager @Inject constructor(
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
+    private var generation = 0
     private var isListeningActive = false
 
     val isSttAvailable: Boolean = SpeechRecognizer.isRecognitionAvailable(context)
@@ -48,6 +49,7 @@ class SpeechInputManager @Inject constructor(
             _isListening.value = false
             return
         }
+        stopListening()
         onFinalResult = onResult
         onAutoRestart = onSilenceRetry
 
@@ -55,7 +57,7 @@ class SpeechInputManager @Inject constructor(
             runCatching {
                 if (speechRecognizer == null) {
                     speechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
-                        setRecognitionListener(createListener())
+                        setRecognitionListener(createListener(generation))
                     }
                 }
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -64,12 +66,6 @@ class SpeechInputManager @Inject constructor(
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "es-MX")
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                    if (android.os.Build.VERSION.SDK_INT >= 33) {
-                        putStringArrayListExtra(
-                            "android.speech.extra.BIAS_STRINGS",
-                            arrayListOf("NVIDIA Jetson", "Jetson Orin Nano", "Jetson Nano", "Raspberry Pi", "Arduino", "ESP32", "Tero")
-                        )
-                    }
                 }
                 _partialText.value = ""
                 isListeningActive = true
@@ -79,32 +75,28 @@ class SpeechInputManager @Inject constructor(
             }.onFailure {
                 isListeningActive = false
                 _isListening.value = false
-                _statusHint.value = "Error al iniciar micrófono: ${it.localizedMessage}"
+                _statusHint.value = "No pude iniciar el micrófono"
+                onAutoRestart?.invoke()
             }
         }
     }
 
     fun stopListening() {
-        mainHandler.post {
-            isListeningActive = false
-            _isListening.value = false
-            _partialText.value = ""
-            runCatching { speechRecognizer?.stopListening() }
-            runCatching { speechRecognizer?.cancel() }
-        }
+        generation++
+        mainHandler.removeCallbacksAndMessages(null)
+        isListeningActive = false
+        _isListening.value = false
+        _partialText.value = ""
+        onFinalResult = null
+        onAutoRestart = null
+        runCatching { speechRecognizer?.cancel() }
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
     }
 
-    fun release() {
-        mainHandler.post {
-            isListeningActive = false
-            _isListening.value = false
-            runCatching { speechRecognizer?.destroy() }
-            speechRecognizer = null
-        }
-    }
-
-    private fun createListener() = object : RecognitionListener {
+    private fun createListener(session: Int) = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {
+            if (session != generation || !isListeningActive) return
             _statusHint.value = "Te escucho..."
         }
 
@@ -113,10 +105,12 @@ class SpeechInputManager @Inject constructor(
         override fun onBufferReceived(buffer: ByteArray?) {}
 
         override fun onEndOfSpeech() {
+            if (session != generation || !isListeningActive) return
             _isListening.value = false
         }
 
         override fun onError(error: Int) {
+            if (session != generation || !isListeningActive) return
             val wasActive = isListeningActive
             isListeningActive = false
             _isListening.value = false
@@ -125,12 +119,14 @@ class SpeechInputManager @Inject constructor(
             if (wasActive && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
                 _statusHint.value = "Esperando voz..."
                 mainHandler.postDelayed({ onAutoRestart?.invoke() }, 350L)
-            } else if (error != SpeechRecognizer.ERROR_CLIENT) {
+            } else {
+                mainHandler.postDelayed({ onAutoRestart?.invoke() }, 350L)
                 _statusHint.value = "STT código $error (puedes escribir o reintentar)"
             }
         }
 
         override fun onResults(results: Bundle?) {
+            if (session != generation || !isListeningActive) return
             isListeningActive = false
             _isListening.value = false
             val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -144,6 +140,7 @@ class SpeechInputManager @Inject constructor(
         }
 
         override fun onPartialResults(partialResults: Bundle?) {
+            if (session != generation || !isListeningActive) return
             val partial = partialResults
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()

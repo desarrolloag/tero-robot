@@ -2,16 +2,33 @@ package com.agelectronica.doctor4assistant.domain.search
 
 import com.agelectronica.doctor4assistant.data.local.db.CatalogDatabaseHelper
 import com.agelectronica.doctor4assistant.domain.model.ProductRecord
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import com.agelectronica.doctor4assistant.domain.orchestrator.*
+import com.agelectronica.doctor4assistant.domain.plainText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.min
 
+internal fun interface CatalogQuery {
+    fun read(sql: String, args: Array<String>): List<List<String>>
+}
+
 @Singleton
-class HybridProductSearchUseCase @Inject constructor(
-    private val dbHelper: CatalogDatabaseHelper
+class HybridProductSearchUseCase internal constructor(
+    private val queryDb: CatalogQuery,
+    private val synonyms: SynonymExpander = SynonymExpander("{}")
 ) {
+    @Inject constructor(helper: CatalogDatabaseHelper, @ApplicationContext context: Context) : this(CatalogQuery { sql, args ->
+        helper.getReadableDatabase().rawQuery(sql, args).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(List(cursor.columnCount) { cursor.getString(it).orEmpty() })
+            }
+        }
+    }, SynonymExpander(context.assets.open("config/synonyms.json").bufferedReader().use { it.readText() }))
+
     private val stopWords = setOf(
         "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del",
         "para", "por", "con", "sin", "en", "sobre", "que", "cual", "tienen",
@@ -19,201 +36,117 @@ class HybridProductSearchUseCase @Inject constructor(
         "costo", "cuanto", "cuesta", "hay", "disponible", "componente", "parte",
         "numero", "codigo", "modelo", "como", "estas", "esta", "gracias", "adios", "bien", "tal", "favor",
         "vendes", "venden", "vende", "productos", "producto", "equipos", "equipo", "manejan", "cuentan", "dispositivos", "articulos",
+        "manejas", "ofrecen", "distribuyen", "muestrame", "recomiendame", "dime", "conoces",
+        "marca", "marcas", "linea", "lineas", "categoria", "categorias", "cosas", "articulo",
+        "no", "me", "te", "pedi", "interesa", "entendiste", "eso", "otros", "otras", "otro", "otra", "mas", "pero", "sino", "mejor",
         "hola", "buenos", "dias", "tardes", "noches"
     )
 
-    suspend fun search(query: String, limit: Int = 8): List<ProductRecord> = withContext(Dispatchers.IO) {
-        val trimmed = expandQuery(query.trim())
-        if (trimmed.isEmpty()) return@withContext emptyList()
-        val words = trimmed.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-        if (words.all { plain(it) in stopWords }) return@withContext emptyList()
+    private fun tokens(text: String) = expandQuery(text).split(Regex("""\s+"""))
+        .map { plain(it.trim(',', '.', ';', ':', '?', '!', '"', '\'')) }
+        .filter { (it.length >= 2 || it.toIntOrNull() != null) && it !in stopWords }.take(16)
 
-        val db = dbHelper.getReadableDatabase()
+    internal fun adjustment(part: String): Double {
+        val words = categoryWords(part)
+        val principal = words.any { it in setOf("kit", "placa", "modulo") }
+        val accessory = words.any { it in accessories }
+        val penalty = if (accessory && !principal) 3.0 else 0.0
+        val bonus = principal || words.any { it in setOf("computadora", "impresora", "robot", "sensor") } ||
+            ("camara" in words && !accessory)
+        return (if (bonus) 2.0 else 0.0) - penalty
+    }
+
+    suspend fun search(
+        query: String, limit: Int = 8, history: List<String> = emptyList(),
+        excluded: SearchExclusions = SearchExclusions()
+    ): List<ProductRecord> = withContext(Dispatchers.IO) {
+        if (limit <= 0 || query.isBlank()) return@withContext emptyList()
+        val available = { word: String -> excluded.terms.isEmpty() || categoryWords(word).none { it in excluded.terms } }
+        val current = tokens(query).filter(available)
+        val previous = if (current.size < 2) history.asReversed().take(3).map { tokens(it).filter(available) }
+            .firstOrNull { it.isNotEmpty() }.orEmpty() else emptyList()
+        val rawTokens = current.ifEmpty { previous }
+        if (rawTokens.isEmpty()) return@withContext emptyList()
         val results = LinkedHashMap<Long, ProductRecord>()
+        val pool = maxOf(limit, 60) + excluded.skus.size
 
-        val rawTokens = trimmed.split(Regex("\\s+"))
-            .map { it.trim(',', '.', ';', ':', '?', '!', '"', '\'') }
-            .filter { it.isNotEmpty() }
+        fun add(row: List<String>, source: String, score: Double) {
+            val id = row[0].toLong()
+            if (id in results || row[1] in excluded.skus || !available(row[2] + " " + row[3])) return
+            val part = if (row[2].isBlank() || row[2] == row[1]) row[3] else row[2]
+            results[id] = ProductRecord(id, row[1], row[2], row[3], source, score + adjustment(part), row[4])
+        }
 
         val codeCandidates = rawTokens
             .filter { plain(it) !in stopWords }
-            .filter { token -> token.any { it.isDigit() } || token.contains('-') || token.length >= 4 }
+            .filter { token -> token.any { it.isDigit() } || token.contains('-') || (token.length >= 4 && rawTokens.size == 1) }
             .map { normalizeCode(it) }
             .filter { it.length >= 2 }
             .distinct()
 
-        // 1. Coincidencia exacta o por prefijo en NUM_PARTE / PARTE normalizados
-        for (code in codeCandidates) {
-            db.rawQuery(
+        // Completar todos los exactos antes de aceptar prefijos de otro término.
+        val columns = "id, num_parte, parte, ces, ruta"
+        for (prefix in listOf(false, true)) {
+            for (code in codeCandidates) {
+                if (results.size >= limit) break
+                if (prefix && (code.length < 3 || code.none(Char::isDigit))) continue
+                val op = if (prefix) "LIKE" else "="
+                val arg = if (prefix) "$code%" else code
+                queryDb.read(
+                    "SELECT $columns FROM products WHERE code_norm $op ? OR parte_norm $op ? ORDER BY id LIMIT ?",
+                    arrayOf(arg, arg, pool.toString())
+                ).forEach { row ->
+                    if (prefix) add(row, "PREFIX_CODE", 85.0) else add(row, "EXACT_CODE", 100.0)
+                }
+            }
+        }
+
+        val (rest, groups) = synonyms.expand(rawTokens.joinToString(" "))
+        fun clauses(text: String) = plainText(text).split(' ').filter { (it.length >= 2 || it.toIntOrNull() != null) && it !in stopWords }
+            .map { "\"${stem(it)}\"*" }.distinct()
+        val primary = clauses(rest)
+        val extra = if (current.isNotEmpty()) clauses(previous.joinToString(" ")) else emptyList()
+        val terms = (primary + groups).distinct()
+        fun fullText(operator: String, score: Double, parts: List<String> = terms) {
+            val match = parts.joinToString(" $operator ")
+            queryDb.read(
                 """
-                SELECT id, num_parte, parte, ces
-                FROM products
-                WHERE code_norm = ? OR parte_norm = ?
-                LIMIT ?
-                """.trimIndent(),
-                arrayOf(code, code, limit.toString())
-            ).use { c ->
-                while (c.moveToNext()) {
-                    val rec = ProductRecord(
-                        id = c.getLong(0),
-                        numParte = c.getString(1),
-                        parte = c.getString(2),
-                        ces = c.getString(3),
-                        matchSource = "EXACT_CODE",
-                        score = 100.0
-                    )
-                    results.putIfAbsent(rec.id, rec)
-                }
-            }
+                SELECT p.id, p.num_parte, p.parte, p.ces, p.ruta,
+                       bm25(products_fts, 10.0, 8.0, 1.0, 2.0) - 3.0 * p.en_arbol +
+                       CASE WHEN p.ces LIKE '%(FAMILIA)' THEN 6.0 ELSE 0.0 END AS relevance
+                FROM products_fts f JOIN products p ON p.id = f.rowid
+                WHERE products_fts MATCH ? ORDER BY relevance, p.id LIMIT ?
+                """.trimIndent(), arrayOf(match, pool.toString())
+            ).forEach { add(it, "FTS5_$operator", score - it[5].toDouble()) }
+        }
+        if (results.size < limit && terms.isNotEmpty() && extra.isNotEmpty())
+            fullText("AND", 75.0, (terms + extra).distinct())
+        if (results.size < limit && terms.isNotEmpty()) fullText("AND", 70.0)
+        if (results.size < min(limit, 3) && groups.isNotEmpty() && primary.isNotEmpty())
+            fullText("AND", 65.0, primary)
+        if (results.size < min(limit, 3) && terms.size > 1) fullText("OR", 40.0)
 
-            if (results.size < limit && code.length >= 3) {
-                db.rawQuery(
-                    """
-                    SELECT id, num_parte, parte, ces
-                    FROM products
-                    WHERE code_norm LIKE ? OR parte_norm LIKE ?
-                    LIMIT ?
-                    """.trimIndent(),
-                    arrayOf("$code%", "$code%", limit.toString())
-                ).use { c ->
-                    while (c.moveToNext()) {
-                        val rec = ProductRecord(
-                            id = c.getLong(0),
-                            numParte = c.getString(1),
-                            parte = c.getString(2),
-                            ces = c.getString(3),
-                            matchSource = "PREFIX_CODE",
-                            score = 85.0
-                        )
-                        results.putIfAbsent(rec.id, rec)
-                    }
-                }
+        if (results.size < min(limit, 3)) {
+            for (code in codeCandidates.filter { it.length in 4..80 }) {
+                if (results.size >= limit) break
+                queryDb.read(
+                    "SELECT $columns, code_norm FROM products WHERE code_norm LIKE ? ORDER BY id LIMIT 250",
+                    arrayOf("${code.take(2)}%")
+                ).map { it to levenshtein(code, it[5]) }
+                    .filter { it.second <= (if (code.length <= 5) 1 else 2) }
+                    .sortedBy { it.second }
+                    .forEach { (row, distance) -> add(row, "FUZZY_CODE", 30.0 - distance) }
             }
         }
-
-        // 2. Búsqueda FTS5 BM25 sobre NUM_PARTE, PARTE y descripción CES
-        if (results.size < limit) {
-            val ftsTerms = rawTokens
-                .map { it.lowercase() }
-                .filter { it.length >= 2 && plain(it) !in stopWords }
-                .map { stem(sanitizeFtsToken(it)) }
-                .filter { it.isNotEmpty() }
-                .distinct()
-
-            if (ftsTerms.isNotEmpty()) {
-                val andMatch = ftsTerms.joinToString(" AND ") { "${it}*" }
-                runCatching {
-                    db.rawQuery(
-                        """
-                        SELECT p.id, p.num_parte, p.parte, p.ces, bm25(products_fts, 10.0, 8.0, 1.0, 2.0) - 3.0 * p.en_arbol + CASE WHEN p.ces LIKE '%(FAMILIA)' THEN 6.0 ELSE 0.0 END AS rank
-                        FROM products_fts f
-                        JOIN products p ON p.id = f.rowid
-                        WHERE products_fts MATCH ?
-                        ORDER BY rank ASC
-                        LIMIT ?
-                        """.trimIndent(),
-                        arrayOf(andMatch, limit.toString())
-                    ).use { c ->
-                        while (c.moveToNext()) {
-                            val rec = ProductRecord(
-                                id = c.getLong(0),
-                                numParte = c.getString(1),
-                                parte = c.getString(2),
-                                ces = c.getString(3),
-                                matchSource = "FTS5_AND",
-                                score = 70.0 - c.getDouble(4)
-                            )
-                            results.putIfAbsent(rec.id, rec)
-                        }
-                    }
-                }
-
-                // Fallback OR en FTS5 si AND devolvió pocos resultados
-                if (results.size < 3 && ftsTerms.size > 1) {
-                    val orMatch = ftsTerms.joinToString(" OR ") { "${it}*" }
-                    runCatching {
-                        db.rawQuery(
-                            """
-                            SELECT p.id, p.num_parte, p.parte, p.ces, bm25(products_fts, 10.0, 8.0, 1.0, 2.0) - 3.0 * p.en_arbol + CASE WHEN p.ces LIKE '%(FAMILIA)' THEN 6.0 ELSE 0.0 END AS rank
-                            FROM products_fts f
-                            JOIN products p ON p.id = f.rowid
-                            WHERE products_fts MATCH ?
-                            ORDER BY rank ASC
-                            LIMIT ?
-                            """.trimIndent(),
-                            arrayOf(orMatch, limit.toString())
-                        ).use { c ->
-                            while (c.moveToNext()) {
-                                val rec = ProductRecord(
-                                    id = c.getLong(0),
-                                    numParte = c.getString(1),
-                                    parte = c.getString(2),
-                                    ces = c.getString(3),
-                                    matchSource = "FTS5_OR",
-                                    score = 40.0 - c.getDouble(4)
-                                )
-                                results.putIfAbsent(rec.id, rec)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 3. Rescate difuso (Levenshtein) para errores de transcripción por voz en códigos
-        if (results.size < 3 && codeCandidates.isNotEmpty()) {
-            for (code in codeCandidates.filter { it.length >= 4 }) {
-                val anchor = code.take(2)
-                val candidates = mutableListOf<Pair<ProductRecord, Int>>()
-                db.rawQuery(
-                    """
-                    SELECT id, num_parte, parte, ces, code_norm
-                    FROM products
-                    WHERE code_norm LIKE ?
-                    LIMIT 250
-                    """.trimIndent(),
-                    arrayOf("$anchor%")
-                ).use { c ->
-                    while (c.moveToNext()) {
-                        val candidateNorm = c.getString(4)
-                        val dist = levenshtein(code, candidateNorm)
-                        val maxDist = if (code.length <= 5) 1 else 2
-                        if (dist <= maxDist) {
-                            candidates.add(
-                                ProductRecord(
-                                    id = c.getLong(0),
-                                    numParte = c.getString(1),
-                                    parte = c.getString(2),
-                                    ces = c.getString(3),
-                                    matchSource = "FUZZY_CODE",
-                                    score = 30.0 - dist
-                                ) to dist
-                            )
-                        }
-                    }
-                }
-                candidates.sortedBy { it.second }.take(limit - results.size).forEach { (rec, _) ->
-                    results.putIfAbsent(rec.id, rec)
-                }
-            }
-        }
-
-        // Ruta del árbol de productos (para contexto del asistente)
-        results.values.take(limit).map { rec ->
-            val ruta = runCatching {
-                db.rawQuery("SELECT ruta FROM products WHERE id = ?", arrayOf(rec.id.toString())).use { c ->
-                    if (c.moveToFirst()) c.getString(0) ?: "" else ""
-                }
-            }.getOrDefault("")
-            rec.copy(ruta = ruta)
-        }
+        val priority = listOf("EXACT_CODE", "PREFIX_CODE", "FTS5_AND", "FTS5_OR", "FUZZY_CODE")
+        results.values.sortedWith(compareBy<ProductRecord> { priority.indexOf(it.matchSource) }
+            .thenByDescending { it.score }).take(limit)
     }
 
     // Nombres equivalentes y formas habladas -> como aparecen en el catálogo
     private fun expandQuery(q: String): String = q
         .replace(Regex("(?i)bamb[uú]\\s*-?\\s*lab"), "bambulab")
         .replace(Regex("(?i)\\b(raspi|rpi|rasberry|raspbery|frambuesa)\\b"), "raspberry")
-        .replace(Regex("(?i)(inteligencia artificial en el borde|ia en el borde|edge ?ai|ia en borde)"), "inteligencia artificial")
         .replace(Regex("(?i)\\b(\\d+)\\s*(gigas?|gigabytes?|gb)\\b"), "$1gb")
         .replace(Regex("(?i)\\b(\\d+)\\s*(megas?|megabytes?|mb)\\b"), "$1mb")
 
@@ -232,10 +165,6 @@ class HybridProductSearchUseCase @Inject constructor(
 
     private fun normalizeCode(raw: String): String {
         return raw.uppercase().replace(Regex("[^A-Z0-9]"), "")
-    }
-
-    private fun sanitizeFtsToken(token: String): String {
-        return token.replace(Regex("[^\\p{L}\\p{N}]"), "")
     }
 
     private fun levenshtein(a: String, b: String): Int {

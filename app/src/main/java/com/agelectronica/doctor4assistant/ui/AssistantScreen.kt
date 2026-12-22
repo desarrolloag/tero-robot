@@ -5,16 +5,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agelectronica.doctor4assistant.data.local.config.AiConfig
+import com.agelectronica.doctor4assistant.data.local.config.DeviceSecrets
 import com.agelectronica.doctor4assistant.data.local.config.SucursalConfig
 import com.agelectronica.doctor4assistant.domain.model.AgentPhase
 import com.agelectronica.doctor4assistant.domain.model.ChatTurn
@@ -50,6 +51,9 @@ private val TextSecondary = Color(0xFF94A3B8)
 @Composable
 fun AssistantScreen(
     state: AssistantUiState,
+    secrets: DeviceSecrets,
+    locked: Boolean,
+    onExit: () -> Unit,
     aiConfig: AiConfig,
     sucursalConfig: SucursalConfig,
     onStartListening: () -> Unit,
@@ -61,7 +65,7 @@ fun AssistantScreen(
     onResetSucursal: () -> Unit,
     onResetConversation: () -> Unit = {}
 ) {
-    var showSettings by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(!secrets.configured) }
     var showTextInput by remember { mutableStateOf(!state.sttAvailable) }
     var textDraft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -114,7 +118,7 @@ fun AssistantScreen(
                         tint = TextSecondary
                     )
                 }
-                IconButton(onClick = { showSettings = true }) {
+                IconButton(onClick = { onResetConversation(); showSettings = true }) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = "Configuración técnica",
@@ -129,7 +133,6 @@ fun AssistantScreen(
             phase = state.phase,
             partialTranscript = state.partialTranscript,
             sttHint = state.sttHint,
-            activeModel = state.activeModel
         )
 
         // Historial conversacional
@@ -154,8 +157,8 @@ fun AssistantScreen(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                state.activeProducts.take(3).forEach { product ->
-                    ProductCatalogCard(product = product)
+                state.activeProducts.forEachIndexed { index, product ->
+                    ProductCatalogCard(product = product, position = index + 1)
                 }
             }
         }
@@ -214,7 +217,7 @@ fun AssistantScreen(
                     modifier = Modifier.height(54.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "Enviar")
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar")
                 }
             }
         }
@@ -262,11 +265,12 @@ fun AssistantScreen(
 
     if (showSettings) {
         SettingsDialog(
+            secrets = secrets, locked = locked, onExit = onExit,
             aiConfig = aiConfig,
             sucursalConfig = sucursalConfig,
             sttAvailable = state.sttAvailable,
             indexedCount = state.indexedProductsCount,
-            onDismiss = { showSettings = false },
+            onDismiss = { if (secrets.configured) showSettings = false },
             onSelectModel = onSelectModel,
             onToggleContinuous = onToggleContinuous,
             onSaveSucursal = onSaveSucursal,
@@ -280,7 +284,6 @@ private fun RobotOrbHeader(
     phase: AgentPhase,
     partialTranscript: String,
     sttHint: String,
-    activeModel: String
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "orb")
     val pulse by infiniteTransition.animateFloat(
@@ -416,7 +419,7 @@ private fun ChatBubbleItem(turn: ChatTurn) {
 }
 
 @Composable
-private fun ProductCatalogCard(product: ProductRecord) {
+private fun ProductCatalogCard(product: ProductRecord, position: Int) {
     val qrBitmap = remember(product.catalogUrl) {
         QrCodeGenerator.generate(product.catalogUrl, 170)
     }
@@ -449,7 +452,7 @@ private fun ProductCatalogCard(product: ProductRecord) {
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                text = product.numParte,
+                text = "$position. ${product.numParte}",
                 color = AccentCyan,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,

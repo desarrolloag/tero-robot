@@ -10,7 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
+import android.os.Handler
+import android.os.Looper
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -20,7 +21,8 @@ class SpeechOutputManager @Inject constructor(
 ) {
     private var tts: TextToSpeech? = null
     private var isReady = false
-    private val pendingUtterances = AtomicInteger(0)
+    private val pending = mutableSetOf<String>()
+    private val main = Handler(Looper.getMainLooper())
     private var onQueueDrained: (() -> Unit)? = null
 
     private val _isSpeaking = MutableStateFlow(false)
@@ -39,26 +41,10 @@ class SpeechOutputManager @Inject constructor(
                 tts?.setPitch(0.82f)
                 pickMaleVoice()
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        _isSpeaking.value = true
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        if (pendingUtterances.decrementAndGet() <= 0) {
-                            pendingUtterances.set(0)
-                            _isSpeaking.value = false
-                            onQueueDrained?.invoke()
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        if (pendingUtterances.decrementAndGet() <= 0) {
-                            pendingUtterances.set(0)
-                            _isSpeaking.value = false
-                            onQueueDrained?.invoke()
-                        }
-                    }
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) = complete(utteranceId)
+                    @Deprecated("Interfaz de Android")
+                    override fun onError(utteranceId: String?) = complete(utteranceId)
                 })
                 isReady = true
             }
@@ -93,15 +79,25 @@ class SpeechOutputManager @Inject constructor(
         val clean = TechnicalSpeechFormatter.formatForSpeech(rawText)
         if (clean.isBlank()) return
 
-        pendingUtterances.incrementAndGet()
         _isSpeaking.value = true
         val params = Bundle()
         val id = UUID.randomUUID().toString()
-        tts?.speak(clean, TextToSpeech.QUEUE_ADD, params, id)
+        pending.add(id)
+        val result = runCatching { tts?.speak(clean, TextToSpeech.QUEUE_ADD, params, id) }.getOrNull()
+        if (result != TextToSpeech.SUCCESS) complete(id)
+    }
+
+    private fun complete(id: String?) {
+        main.post {
+            if (id != null && pending.remove(id) && pending.isEmpty()) {
+                _isSpeaking.value = false
+                onQueueDrained?.invoke()
+            }
+        }
     }
 
     fun stop() {
-        pendingUtterances.set(0)
+        pending.clear()
         _isSpeaking.value = false
         runCatching { tts?.stop() }
     }

@@ -1,0 +1,8 @@
+{
+  "SBC|single board computer|mini computadora|mini pc|placa de desarrollo": "Raspberry Pi OR Jetson OR 'Orange Pi' OR 'Rock Pi'",
+  "Edge AI|IA en el borde|inteligencia artificial embebida|AI embebida": "Jetson OR Hailo OR Coral OR 'AI HAT'",
+  "impresora 3D|impresión 3D|printer 3D": "Creality OR 'Bambu Lab' OR filamento",
+  "sensor temperatura|termómetro electrónico": "DS18B20 OR DHT OR NTC OR LM35",
+  "motor pasos|stepper|paso a paso": "NEMA OR A4988 OR DRV8825",
+  "microcontrolador|micro controlador": "Arduino OR ESP32 OR STM32 OR PIC"
+}

@@ -1,6 +1,7 @@
 package com.agelectronica.doctor4assistant.data.local.db
 
 import android.content.Context
+import com.agelectronica.doctor4assistant.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.requery.android.database.sqlite.SQLiteDatabase
 import java.io.File
@@ -36,19 +37,24 @@ class CatalogDatabaseHelper @Inject constructor(
         targetFile.parentFile?.mkdirs()
 
         val assetSize = context.assets.openFd(assetPath).use { it.length }
-        if (targetFile.exists() && targetFile.length() == assetSize) {
+        val prefs = context.getSharedPreferences("catalog", Context.MODE_PRIVATE)
+        if (targetFile.exists() && targetFile.length() == assetSize &&
+            prefs.getInt("version", -1) == BuildConfig.VERSION_CODE) {
             return targetFile
         }
 
-        context.assets.open(assetPath).use { input ->
-            FileOutputStream(targetFile).use { output ->
-                val buffer = ByteArray(16 * 1024)
-                var read: Int
-                while (input.read(buffer).also { read = it } != -1) {
-                    output.write(buffer, 0, read)
+        val temp = File.createTempFile("catalog", ".tmp", targetFile.parentFile)
+        try {
+            context.assets.open(assetPath).use { input ->
+                FileOutputStream(temp).use { output ->
+                    check(input.copyTo(output) == assetSize)
+                    output.fd.sync()
                 }
-                output.flush()
             }
+            check(temp.renameTo(targetFile)) { "No se pudo actualizar el catálogo" }
+            prefs.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
+        } finally {
+            temp.delete()
         }
         return targetFile
     }
