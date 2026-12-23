@@ -39,7 +39,7 @@ class HybridProductSearchTest {
     @Test fun exact() = assertEquals("EXACT_CODE", results("AB-1234").first().matchSource)
     @Test fun prefix() = assertEquals("PREFIX_CODE", results("AB12").first().matchSource)
     @Test fun exactBeforePrefix() = assertEquals("CD99", results("AB12 CD99", 1).single().numParte)
-    @Test fun ftsAndOr() = assertEquals(listOf("FTS5_AND", "FTS5_OR"), results("sensor rojo").map { it.matchSource })
+    @Test fun ftsAndOr() = assertEquals(listOf("PHRASE", "FTS5_OR"), results("sensor rojo").map { it.matchSource })
     @Test fun levenshtein() = assertEquals("FUZZY_CODE", results("AB1235").single().matchSource)
     @Test fun stopwords() = assertTrue(results("¿Tienen un producto?").isEmpty())
     @Test fun expansion() = assertEquals("EF99", results("raspi 8 gigas").single().numParte)
@@ -95,4 +95,25 @@ class HybridProductSearchTest {
             assertTrue(next.none { it.numParte in session.lastShownSkus })
         }
     }
+
+    // TERO 1.5.0: casos reales de la grabación del cliente
+    private fun real(q: String, history: List<String> = emptyList(), ex: com.agelectronica.doctor4assistant.domain.orchestrator.SearchExclusions = com.agelectronica.doctor4assistant.domain.orchestrator.SearchExclusions()) =
+        DriverManager.getConnection("jdbc:sqlite:file:src/main/assets/knowledge/catalog_prebuilt.db?mode=ro").use { c ->
+            runBlocking { searchOn(c).search(com.agelectronica.doctor4assistant.voice.TechnicalSpeechFormatter.fixDictation(q), 5, history, ex) }
+        }
+    @Test fun unoQNoVentuno() {
+        val r = real("arduino 1 q").take(2).map { it.numParte }
+        assertEquals(setOf("ABX00162", "ABX00173"), r.toSet())
+    }
+    @Test fun impresoraSinConsumibles() {
+        val r = real("impresora 3D")
+        assertTrue(r.isNotEmpty())
+        r.forEach { assertTrue(it.ces, it.ces.uppercase().startsWith("IMPRESORA") || it.parte.uppercase().startsWith("IMPRESORA")) }
+    }
+    @Test fun bambolaEsBambuLab() {
+        val r = real("impresora bambola")
+        assertTrue(r.isNotEmpty())
+        r.forEach { assertTrue(it.ces, "BAMBU" in it.ces.uppercase().replace(" ", "")); assertFalse("CREALITY" in it.ces.uppercase()) }
+    }
+    @Test fun axeleraEncontrada() = assertEquals("AXE-BME20M1AR01B02", real("dame el QR de axelera").first().numParte)
 }

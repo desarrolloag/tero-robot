@@ -6,6 +6,7 @@ import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
 import com.agelectronica.doctor4assistant.domain.orchestrator.*
 import com.agelectronica.doctor4assistant.domain.plainText
+import com.agelectronica.doctor4assistant.voice.TechnicalSpeechFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -39,7 +40,8 @@ class HybridProductSearchUseCase internal constructor(
         "manejas", "ofrecen", "distribuyen", "muestrame", "recomiendame", "dime", "conoces",
         "marca", "marcas", "linea", "lineas", "categoria", "categorias", "cosas", "articulo",
         "no", "me", "te", "pedi", "interesa", "entendiste", "eso", "otros", "otras", "otro", "otra", "mas", "pero", "sino", "mejor",
-        "hola", "buenos", "dias", "tardes", "noches"
+        "hola", "buenos", "dias", "tardes", "noches",
+        "qr", "qrs", "sku", "skus", "codigos", "escanear", "ensename", "pasame"
     )
 
     private fun tokens(text: String) = expandQuery(text).split(Regex("""\s+"""))
@@ -47,7 +49,7 @@ class HybridProductSearchUseCase internal constructor(
         .filter { (it.length >= 2 || it.toIntOrNull() != null) && it !in stopWords }.take(16)
 
     internal fun adjustment(part: String): Double {
-        val words = categoryWords(part)
+        val words = categoryWords(plainText(part).substringBefore(" para ").substringBefore(" compatible "))
         val principal = words.any { it in setOf("kit", "placa", "modulo") }
         val accessory = words.any { it in accessories }
         val penalty = if (accessory && !principal) 3.0 else 0.0
@@ -70,9 +72,19 @@ class HybridProductSearchUseCase internal constructor(
         val results = LinkedHashMap<Long, ProductRecord>()
         val pool = maxOf(limit, 60) + excluded.skus.size
 
+        val wanted = plainText(expandQuery(query))
+        val brand = requestedBrand(wanted)
+        val printerQuery = Regex("""\b(impresoras?|printer|fdm)\b""").containsMatchIn(wanted) &&
+            !Regex("""\b(filamentos?|secador|boquillas?|refaccion|repuesto|cama|hotend|resina)\b""").containsMatchIn(wanted)
+
         fun add(row: List<String>, source: String, score: Double) {
             val id = row[0].toLong()
             if (id in results || row[1] in excluded.skus || !available(row[2] + " " + row[3])) return
+            val text = plainText(row[1] + " " + row[2] + " " + row[3])
+            // Marca pedida: no mezclar marcas rivales (Bambu Lab ≠ Creality).
+            if (brand != null && rivals[brand].orEmpty().any { Regex("""\b$it""").containsMatchIn(text) }) return
+            // "Impresora": solo equipos cuyo tipo principal es impresora, no consumibles ni piezas "para impresora".
+            if (printerQuery && !plainText(row[3]).startsWith("impresora") && !plainText(row[2]).startsWith("impresora")) return
             val part = if (row[2].isBlank() || row[2] == row[1]) row[3] else row[2]
             results[id] = ProductRecord(id, row[1], row[2], row[3], source, score + adjustment(part), row[4])
         }
@@ -98,6 +110,19 @@ class HybridProductSearchUseCase internal constructor(
                 ).forEach { row ->
                     if (prefix) add(row, "PREFIX_CODE", 85.0) else add(row, "EXACT_CODE", 100.0)
                 }
+            }
+        }
+
+        // Frase literal ("arduino uno q", "impresora 3d bambulab"): conserva letras sueltas que FTS5 descarta,
+        // así UNO Q no se confunde con VENTUNO Q.
+        val phrase = wanted.split(' ').filter { it.isNotBlank() && it !in stopWords }.joinToString(" ")
+        if (results.size < limit && phrase.count { it == ' ' } >= 1 && phrase.length >= 6) {
+            queryDb.read(
+                "SELECT $columns FROM products WHERE (' ' || lower(ces) || ' ') LIKE ? ORDER BY CASE WHEN lower(ces) LIKE ? THEN 0 ELSE 1 END, id LIMIT ?",
+                arrayOf("% $phrase %", "$phrase%", pool.toString())
+            ).forEach { row ->
+                if (plainText(row[3]).contains("para $phrase")) return@forEach
+                add(row, "PHRASE", if (plainText(row[3]).startsWith(phrase)) 95.0 else 90.0)
             }
         }
 
@@ -138,13 +163,38 @@ class HybridProductSearchUseCase internal constructor(
                     .forEach { (row, distance) -> add(row, "FUZZY_CODE", 30.0 - distance) }
             }
         }
-        val priority = listOf("EXACT_CODE", "PREFIX_CODE", "FTS5_AND", "FTS5_OR", "FUZZY_CODE")
+        // Respaldo para "impresora": si el filtro dejó pocas, traer equipos cuyo tipo principal es impresora.
+        if (printerQuery && results.size < min(limit, 3)) {
+            val brandArg = if (brand != null) "%$brand%" else "%"
+            queryDb.read(
+                "SELECT $columns FROM products WHERE lower(ces) LIKE 'impresora%' AND lower(replace(ces, ' ', '')) LIKE ? ORDER BY id LIMIT ?",
+                arrayOf(brandArg, pool.toString())
+            ).forEach { add(it, "FTS5_OR", 35.0) }
+        }
+        val priority = listOf("EXACT_CODE", "PHRASE", "PREFIX_CODE", "FTS5_AND", "FTS5_OR", "FUZZY_CODE")
         results.values.sortedWith(compareBy<ProductRecord> { priority.indexOf(it.matchSource) }
             .thenByDescending { it.score }).take(limit)
     }
 
     // Nombres equivalentes y formas habladas -> como aparecen en el catálogo
-    private fun expandQuery(q: String): String = q
+    private val rivals = mapOf(
+        "bambulab" to listOf("creality", "cr-", "elegoo", "anycubic"),
+        "creality" to listOf("bambulab", "bambu", "elegoo", "anycubic"),
+        "elegoo" to listOf("creality", "bambulab", "anycubic"),
+        "raspberry" to listOf("orange pi", "orangepi"),
+        "orangepi" to listOf("raspberry")
+    )
+
+    private fun requestedBrand(q: String): String? = when {
+        "bambulab" in q -> "bambulab"
+        "creality" in q -> "creality"
+        "elegoo" in q -> "elegoo"
+        "raspberry" in q -> "raspberry"
+        Regex("""\borange ?pi\b""").containsMatchIn(q) -> "orangepi"
+        else -> null
+    }
+
+    private fun expandQuery(q: String): String = TechnicalSpeechFormatter.fixDictation(q)
         .replace(Regex("(?i)bamb[uú]\\s*-?\\s*lab"), "bambulab")
         .replace(Regex("(?i)\\b(raspi|rpi|rasberry|raspbery|frambuesa)\\b"), "raspberry")
         .replace(Regex("(?i)\\b(\\d+)\\s*(gigas?|gigabytes?|gb)\\b"), "$1gb")

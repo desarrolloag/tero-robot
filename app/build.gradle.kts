@@ -18,8 +18,8 @@ android {
         val key = System.getenv("TERO_EMBED_NVIDIA_KEY").orEmpty()
         require(key.matches(Regex("[A-Za-z0-9._-]*"))) { "Formato de clave no válido" }
         buildConfigField("String", "NVIDIA_KEY", "\"$key\"")
-        versionCode = 9
-        versionName = "1.4.0"
+        versionCode = 10
+        versionName = "1.5.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

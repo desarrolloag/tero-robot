@@ -3,7 +3,8 @@ package com.agelectronica.doctor4assistant.domain.orchestrator
 import com.agelectronica.doctor4assistant.domain.model.ProductRecord
 import com.agelectronica.doctor4assistant.domain.plainText
 
-internal val accessories = setOf("lente", "cable", "carcasa", "montura", "soporte", "tornillo", "adaptador", "refaccion", "funda", "correa", "enchufe", "conector")
+internal val accessories = setOf("lente", "cable", "carcasa", "montura", "soporte", "tornillo", "adaptador", "refaccion", "funda", "correa", "enchufe", "conector",
+    "filamento", "secador", "consumible", "repuesto", "cartucho", "bobina", "boquilla")
 private val boardExclusions = setOf("lente", "carcasa", "montura", "cable", "fuente", "adaptador")
 private val categories = accessories + boardExclusions + setOf("camara", "sensor", "motor", "servo", "impresora", "filamento", "bateria", "capacitor", "resistencia", "pantalla", "modulo", "placa", "kit")
 internal fun categoryWords(text: String): Set<String> = plainText(text).split(' ').map { word ->
@@ -22,6 +23,7 @@ class SessionContext {
         private set
     private var lastCategories = emptySet<String>()
     private val rejected = Regex("""\b(no quiero|no me interesa|eso no|no te pedi|no me entendiste)\b""")
+    private val noAccessories = Regex("""\b(no|sin|nada de|ningun|ninguna)\s+(quiero\s+)?(accesorios?|refacciones|consumibles|lentes?)\b""")
     private val board = Regex("""\b(sbc|mini computadoras?|mini pc|placas?|single board computer)\b""")
 
     fun remember(products: List<ProductRecord>) {
@@ -44,6 +46,8 @@ class SessionContext {
             // Un pedido explícito posterior permite volver a buscar esa categoría.
             excludedTerms.removeAll(categoryWords(q))
         }
+        // "no accesorios" / "sin accesorios": quitar consumibles, lentes, cámaras y láseres del resultado.
+        if (noAccessories.containsMatchIn(q)) excludedTerms += accessories + setOf("camara", "laser", "accesorio")
         if (board.containsMatchIn(q) && (match != null || categoryWords(q).intersect(boardExclusions).isEmpty()))
             excludedTerms += boardExclusions
         return SearchExclusions(excludedSkus.toSet(), excludedTerms.toSet())

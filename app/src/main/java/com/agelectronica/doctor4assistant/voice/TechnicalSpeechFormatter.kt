@@ -10,6 +10,9 @@ object TechnicalSpeechFormatter {
         .replace("`", "")
         .replace(Regex("(?m)^\\s*#{1,6}\\s*"), "")
         .replace(Regex("(?m)^\\s*[-•]\\s+"), "")
+        .replace(Regex("(?i)\\bSeed\\s+Studio\\b"), "Seeed Studio")
+        .replace(Regex("(?i)\\bPiocreate\\b"), "Piocreat")
+        .replace(Regex("(?i)\\bPiocreat(?:\\s+Piocreat)+\\b"), "Piocreat")
         .trim()
 
     /** Quita la línea de control "MOSTRAR: 1,2" (completa o a medias) del texto del modelo. */
@@ -44,6 +47,12 @@ object TechnicalSpeechFormatter {
 
     /** Corrige errores típicos del dictado: "envidia Jackson" -> "NVIDIA Jetson". */
     fun fixDictation(raw: String): String = raw
+        .replace(Regex("""(?i)\bbamb(?:ola|ula|u|ú)\s*-?\s*(?:lab|lap|la)?\b"""), "Bambu Lab")
+        .replace(Regex("""(?i)\barduino\s+(?:1|uno|un|juno|huno)\s*-?\s*(?:q|cu|ku)\b"""), "Arduino UNO Q")
+        .replace(Regex("""(?i)\b(?:axelera|axel era|acelera ai|aceleratoria)\b"""), "Axelera")
+        .replace(Regex("""(?i)\b(?:seed|si|sid)\s+studio\b"""), "Seeed Studio")
+        .replace(Regex("""(?i)\bpiocreat[e]?\b|\bpio\s*creat[e]?\b|\bpiocreit\b"""), "Piocreat")
+        .replace(Regex("""(?i)\buni\s*-?\s*t\b"""), "UNI-T")
         .replace(Regex("""(?i)\b(?:rasberi|rasberry|raspberi)\s+(?:pai|pi)\b"""), "Raspberry Pi")
         .replace(Regex("""(?i)\besp\s+32\b"""), "ESP32")
         .replace(Regex("\\b(?:envidia|en vidia|nvidia)\\b", RegexOption.IGNORE_CASE), "NVIDIA")
@@ -85,8 +94,24 @@ object TechnicalSpeechFormatter {
     private val capitals = Regex("""\b\p{Lu}{3,}\b""")
     private val garbage = Regex("""(?i)\b(el modelo que ves en pantalla|marca|ver detalles|escanea el qr(?: de cada opción para consultar precio y existencia\.?)?)\b\.?""")
 
+    /** Correcciones previas a la conversión de mayúsculas y códigos (si no, "1/2W" se lee como código opaco). */
+    private fun preSpeech(t: String): String = t
+        .replace(Regex("""(?i)\bPiocreat[e]?(?:\s+Piocreat[e]?)+\b"""), "Piocreat")
+        .replace(Regex("""(?i)\bPiocreate\b"""), "Piocreat")
+        .replace(Regex("""(?i)\bSeee?d\s*Studio\b"""), "Sid Studio")
+        .replace(Regex("""(?i)\bSEEED\b"""), "Sid")
+        .replace(Regex("""(?i)\bUNI\s*-\s*T\b"""), "Uni ti")
+        .replace(Regex("""(?i)(?<![\d.,/])1\s*/\s*2\s*W\b"""), "medio watt")
+        .replace(Regex("""(?i)(?<![\d.,/])0?[.,]5\s*W\b"""), "medio watt")
+        .replace(Regex("""(?i)(?<![\d.,/])1\s*/\s*4\s*W\b"""), "un cuarto de watt")
+        .replace(Regex("""(?i)(?<![\d.,/])1\s*W\b"""), "un watt")
+        .replace(Regex("""(?i)(?<![\d.,/])(\d+(?:[.,]\d+)?)\s*W\b"""), "$1 watts")
+        .replace(Regex("""(?i)(?<![\d.,/])1\s*KG\b"""), "un kilogramo")
+        .replace(Regex("""\bE\s*/\s*S\b"""), "entradas y salidas")
+        .replace(Regex("""(?i)\bI\s*/\s*O\b"""), "entradas y salidas")
+
     fun formatForSpeech(rawText: String): String {
-        val normalized = capitals.replace(rawText) { match ->
+        val normalized = capitals.replace(preSpeech(rawText)) { match ->
             val word = match.value
             brands[word] ?: if (word in preserve) word else word.lowercase().replaceFirstChar { it.uppercase() }
         }
@@ -138,7 +163,9 @@ object TechnicalSpeechFormatter {
             Regex("\\bUSB\\b") to "U S B",
             Regex("\\bTERO\\b") to "Tero",
             Regex("\\bNIM\\b") to "Nim",
-            Regex("\\bIA\\b") to "inteligencia artificial"
+            Regex("\\bIA\\b") to "inteligencia artificial",
+            Regex("(?i)\\bprecision\\b") to "precisión",
+            Regex("(?i)\\bWatts\\b") to "watts"
         )
 
         for ((pattern, repl) in replacements) {

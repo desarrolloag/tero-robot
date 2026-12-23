@@ -8,6 +8,8 @@ data class TurnPlan(val text: String, val products: List<ProductRecord>) {
     companion object {
         private val reference = Regex("""\[(\d+)]""")
         private val boundary = Regex("""(?<=[.!?])\s+|\n+""")
+        // Frases de "no tengo acceso" que el modelo no debe decir nunca: TERO sí consulta catálogo y genera QR.
+        private val denial = Regex("""(?i)no (tengo|cuento con|dispongo de|puedo)\b.*\b(acceso|inventario|qr|c[oó]digos?|n[uú]meros? de parte|funcionalidad|existencias?)|no (puedo|logro) (generar|mostrar|crear)""")
         private const val RETRY = "No recibí una respuesta completa. ¿Puedes repetir la pregunta?"
 
         private fun String.substringBeforeLastUnclosedReference() = replace(Regex("""\[\d*$"""), "").trim()
@@ -19,7 +21,7 @@ data class TurnPlan(val text: String, val products: List<ProductRecord>) {
             val sentences = body.split(boundary).filter(String::isNotBlank).take(4)
             val control = TechnicalSpeechFormatter.marker.find(raw)?.groupValues?.get(1)?.trim()
             if (control.equals("NINGUNO", ignoreCase = true) || candidates.isEmpty()) {
-                val answer = if (failed) "" else sentences.filterNot(reference::containsMatchIn)
+                val answer = if (failed) "" else sentences.filterNot { reference.containsMatchIn(it) || denial.containsMatchIn(it) }
                     .joinToString(" ").substringBeforeLastUnclosedReference()
                 return TurnPlan(answer.ifBlank {
                     if (failed) "No pude conectarme. Inténtalo de nuevo en un momento."
@@ -44,17 +46,27 @@ data class TurnPlan(val text: String, val products: List<ProductRecord>) {
             // No mezclar nombres libres del modelo con fichas deducidas. La misma posición
             // identifica la descripción pronunciada, la tarjeta y el enlace del QR.
             val products = selected.map { candidates[it - 1] }
+            // Frase propia del LLM (sin referencias ni negaciones falsas) + nombres en el orden de las tarjetas.
+            val intro = if (failed) "" else sentences
+                .map { it.replace(reference, "").replace(Regex("""\s+([,.;:])"""), "$1").replace(Regex("""\s+"""), " ").trim() }
+                .filter { it.length >= 12 && !denial.containsMatchIn(it) && !it.contains(Regex("""(?i)^opci[oó]n\s*\d""")) }
+                .take(1).joinToString(" ").take(180)
+            val ordinals = listOf("la primera", "la segunda", "la tercera")
             val names = products.mapIndexed { index, product ->
-                val description = product.ces.substringBefore(". ").substringBefore(";")
+                val description = product.ces.substringBefore(". ").substringBefore(";").substringBefore(",")
                     .replace(Regex("""\s+"""), " ").trim().trimEnd('.', '!', '?')
                     .ifBlank { product.numParte }
-                val short = if (description.length <= 110) description else
-                    description.take(110).substringBeforeLast(' ')
-                "Opción ${index + 1}: $short."
+                val short = if (description.length <= 70) description else
+                    description.take(70).substringBeforeLast(' ')
+                "${ordinals[index]}, ${TechnicalSpeechFormatter.cleanForDisplay(short)}"
             }
-            val closing = if (failed) "Sin conexión, te muestro coincidencias para revisar en pantalla."
-                else "Escanea el QR de cada opción para consultar precio y existencia."
-            return TurnPlan((names + closing).joinToString(" "), products)
+            val list = when (names.size) {
+                1 -> "En pantalla tienes ${names[0]}."
+                else -> "En pantalla tienes " + names.dropLast(1).joinToString("; ") + "; y " + names.last() + "."
+            }
+            val closing = if (failed) "Sin conexión, te muestro coincidencias del catálogo."
+                else "Escanea el QR para ver precio y existencia."
+            return TurnPlan(listOf(intro, list, closing).filter(String::isNotBlank).joinToString(" "), products)
         }
     }
 }

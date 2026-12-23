@@ -111,7 +111,7 @@ class NvidiaNimClient @Inject constructor(private val secrets: DeviceSecrets) {
                         if (!delta.isNullOrEmpty()) {
                             trySendBlocking(NimStreamEvent.Token(delta, model))
                         }
-                    }
+                    }.onFailure { log.warning("Fragmento SSE no interpretable de $model: ${it.javaClass.simpleName}") }
                 }
 
                 override fun onClosed(eventSource: EventSource) {

@@ -150,6 +150,22 @@ fun AssistantScreen(
 
         // Fichas de catálogo encontradas (NUM_PARTE + PARTE + CES + QR)
         if (state.activeProducts.isNotEmpty()) {
+            // Encabezado compacto: el último mensaje de TERO sigue visible junto a las tarjetas
+            val lastTero = state.turns.lastOrNull { !it.isUser && it.text.isNotBlank() }?.text
+            if (!lastTero.isNullOrBlank()) {
+                Text(
+                    text = lastTero,
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SurfaceCard.copy(alpha = 0.95f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Escanea el QR para ver precio y existencia en agelectronica.com",
@@ -164,17 +180,23 @@ fun AssistantScreen(
         }
 
         // Chips de consulta rápida táctil
-        val quickPrompts = listOf(
-            "Capacitor 0.1uF 250V",
-            "Adaptador SOP a DIP 16",
-            "¿Tienen NVIDIA Jetson?",
-            "¿Dónde compro o cotizo?"
+        // Chips dinámicos y cortos para que ninguno se corte en pantalla
+        val quickPrompts = if (state.activeProducts.isNotEmpty()) listOf(
+            "Más opciones",
+            "Número de parte",
+            "Otra marca",
+            "¿Cómo compro?"
+        ) else listOf(
+            "NVIDIA Jetson",
+            "Impresora Bambu Lab",
+            "Raspberry Pi 5",
+            "¿Dónde compro?"
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(quickPrompts) { prompt ->
                 AssistChip(
                     onClick = { onSubmitText(prompt) },
-                    label = { Text(prompt, color = TextPrimary, fontSize = 14.sp) },
+                    label = { Text(prompt, color = TextPrimary, fontSize = 14.sp, maxLines = 1, softWrap = false) },
                     colors = AssistChipDefaults.assistChipColors(containerColor = SurfaceCard)
                 )
             }
@@ -456,14 +478,20 @@ private fun ProductCatalogCard(product: ProductRecord, position: Int) {
                 color = AccentCyan,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
-                fontFamily = FontFamily.Monospace
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
             if (product.parte.isNotBlank() && product.parte != product.numParte) {
                 Text(
                     text = "Alt: ${product.parte}",
                     color = AccentAmber,
                     fontSize = 13.sp,
-                    fontFamily = FontFamily.Monospace
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Text(

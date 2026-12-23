@@ -29,4 +29,15 @@ class TurnPlanTest {
     @Test fun networkFailure() = checkPlan("", 1, 2, 3, failed = true)
     @Test fun partialFailure() = checkPlan("[2]", 2, failed = true)
     @Test fun noCatalog() = assertTrue(TurnPlan.resolve("", emptyList()).products.isEmpty())
+
+    @Test fun sinNegacionesNiPlantilla() {
+        val plan = TurnPlan.resolve("No tengo acceso al inventario ni puedo generar QR.\nMOSTRAR: 2", options)
+        assertFalse(plan.text.contains("acceso", true))
+        assertFalse(plan.text.contains("Opción", true))
+        assertEquals(listOf(options[1]), plan.products)
+    }
+    @Test fun usaFraseDelModelo() {
+        val plan = TurnPlan.resolve("Te recomiendo estas opciones para tu proyecto.\nMOSTRAR: 1,2", options)
+        assertTrue(plan.text.startsWith("Te recomiendo estas opciones para tu proyecto."))
+    }
 }

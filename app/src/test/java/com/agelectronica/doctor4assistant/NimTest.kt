@@ -16,7 +16,7 @@ import org.junit.Test
 import org.mockito.Mockito
 
 class NimTest {
-    private val order = listOf("nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3.5-super-vl-120b-a12b")
+    private val order = listOf("nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b")
 
     @Test fun keyPriority() {
         assertEquals("panel", resolveNvidiaKey(" panel ", "integrada"))
@@ -27,7 +27,7 @@ class NimTest {
 
     @Test fun alignedDefaults() {
         val cfg = Json.decodeFromString<AiConfig>(File("src/main/assets/config/ai_config.json").readText())
-        assertEquals(AiConfig(maxTokens = 420), cfg)
+        assertEquals(AiConfig(maxTokens = 700), cfg)
         assertEquals(order, cfg.availableModels)
         assertEquals(order.first(), cfg.activeModel)
         assertEquals(order.first(), ChatCompletionRequest(messages = emptyList(), maxTokens = 420).model)
